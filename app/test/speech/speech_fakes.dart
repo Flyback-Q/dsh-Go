@@ -47,11 +47,27 @@ class FakeAudio extends SpeechAudio {
   @override
   Future<void> duck(String id, bool on) async => calls.add('duck:$id:$on');
 
+  bool backgroundAccept = true;
+  Future<void>? speakerWait;
+
   @override
-  Future<CallStart> startCall({required bool bargeIn, CallPause pause = CallPause.normal}) async {
+  Future<CallStart> startCall({
+    required bool bargeIn,
+    CallPause pause = CallPause.normal,
+    bool background = false,
+    String? title,
+  }) async {
     calls.add('callStart:bargeIn=$bargeIn');
     calls.add('callStart:pause=${pause.name}');
+    if (background) calls.add('callStart:background=true');
+    if (title != null && title.isNotEmpty) calls.add('callStart:title=$title');
     return start;
+  }
+
+  @override
+  Future<bool> callBackground(bool on, {String? title}) async {
+    calls.add('callBackground:$on');
+    return on && backgroundAccept;
   }
 
   @override
@@ -66,6 +82,7 @@ class FakeAudio extends SpeechAudio {
   @override
   Future<bool> speaker(bool on) async {
     calls.add('speaker:$on');
+    if (speakerWait case final wait?) await wait;
     return on;
   }
 
@@ -123,7 +140,26 @@ class FakeOut implements SpeechOut {
   void duck(bool on) => ducks.add(on);
   final _events = StreamController<SpeechOutEvent>.broadcast(sync: true);
 
-  void emit(SpeechOutEvent event) => _events.add(event);
+  // The real outputs' streams are asynchronous: an event raised while a
+  // listener handles another (stop() inside a callback) comes after it.
+  bool _firing = false;
+  final _later = <SpeechOutEvent>[];
+
+  void emit(SpeechOutEvent event) {
+    if (_firing) {
+      _later.add(event);
+      return;
+    }
+    _firing = true;
+    try {
+      _events.add(event);
+      while (_later.isNotEmpty) {
+        _events.add(_later.removeAt(0));
+      }
+    } finally {
+      _firing = false;
+    }
+  }
 
   @override
   void add(String text) => added.add(text);

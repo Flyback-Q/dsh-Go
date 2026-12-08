@@ -12,11 +12,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/engine_settings_state.dart';
 import '../../../state/media_catalog.dart';
 import '../../../state/media_generation.dart' show GenerateKind, mediaCatalogProvider;
 import '../../../state/media_settings.dart';
+import '../../common/app_dialog.dart';
 import '../../engine_settings/field_row.dart';
 import '../../engine_settings/field_sheets.dart';
 import '../../engine_settings/schema_form.dart';
@@ -174,7 +176,7 @@ class _MediaServiceDetailBody extends ConsumerWidget {
         subtitle: l10n.mediaSettingsEnabledHint,
         trailing: Switch.adaptive(
           value: service.enabled,
-          onChanged: editable ? (on) => unawaited(save(service.copyWith(enabled: on))) : null,
+          onChanged: feelToggle(editable ? (on) => unawaited(save(service.copyWith(enabled: on))) : null),
         ),
       ),
     );
@@ -204,7 +206,9 @@ class _MediaServiceDetailBody extends ConsumerWidget {
           subtitle: note,
           trailing: Switch.adaptive(
             value: on,
-            onChanged: editable && !last ? (value) => unawaited(save(service.withModel(id, on: value))) : null,
+            onChanged: feelToggle(
+              editable && !last ? (value) => unawaited(save(service.withModel(id, on: value))) : null,
+            ),
           ),
         ),
       );
@@ -377,7 +381,7 @@ class _MediaServiceDetailBody extends ConsumerWidget {
                     l10n.mediaConfigCheckModels,
                 ];
                 unawaited(
-                  showDialog<void>(
+                  showAppDialog<void>(
                     context: context,
                     builder: (dialog) => AlertDialog(
                       title: Text(l10n.mediaConfigCheck),
@@ -433,7 +437,7 @@ class _MediaServiceDetailBody extends ConsumerWidget {
     String title,
   ) async {
     final l10n = context.l10n;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
         title: Text(l10n.mediaSettingsDeleteTitle(title)),
@@ -452,6 +456,7 @@ class _MediaServiceDetailBody extends ConsumerWidget {
       ),
     );
     if (confirmed != true || !context.mounted) return;
+    Feel.thud();
     final defaultsField = FieldRef(ns, const ['defaults']);
     final nextDefaults = mediaDefaultsClearedFor(settings.valueOf(defaultsField), service.id);
     final editor = ref.read(engineSettingsProvider.notifier).edit(settings);

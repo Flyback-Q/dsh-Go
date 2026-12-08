@@ -23,9 +23,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/star_prompt.dart';
+import '../../state/workshop_account_state.dart';
+import '../../whale_island/whale_island_dna.dart' show WhaleIslandDna;
+import '../../whale_island/whale_island_preview_cache.dart';
+import '../whale_island/whale_island_stage_sheet.dart' show showWhaleIslandStageSheet;
 import '../common/app_dialog.dart';
+import '../settings/stargazer_plaque.dart' show WhaleIslandCoverThumbnail;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
@@ -44,13 +50,19 @@ enum StarPromptChoice {
 /// Shows the dialog, telling [hours] whole hours of use (0: half an hour) in
 /// the words of the [ask]th ask (0: the first), and acts on the answer: the
 /// star opens GitHub, it and 「已经点过啦」 end the prompt for good; anything
-/// else waits (the record already says it came up).
-Future<StarPromptChoice?> showStarPrompt(BuildContext context, {required int hours, int ask = 0}) async {
+/// else waits (the record already says it came up). [month]: the one-month
+/// ask's picture and words instead.
+Future<StarPromptChoice?> showStarPrompt(
+  BuildContext context, {
+  required int hours,
+  int ask = 0,
+  bool month = false,
+}) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final choice = await showAppDialog<StarPromptChoice>(
     context: context,
-    builder: (_) => StarPromptDialog(hours: hours, ask: ask),
+    builder: (_) => StarPromptDialog(hours: hours, ask: ask, month: month),
   );
   switch (choice) {
     case StarPromptChoice.star:
@@ -79,13 +91,16 @@ Future<void> openStarProject(ProviderContainer container, ScaffoldMessengerState
 
 /// The dialog; pops a [StarPromptChoice].
 class StarPromptDialog extends StatelessWidget {
-  const StarPromptDialog({super.key, required this.hours, this.ask = 0});
+  const StarPromptDialog({super.key, required this.hours, this.ask = 0, this.month = false});
 
   /// Whole hours of use (0: half an hour).
   final int hours;
 
   /// Which ask this is (0: the first; [StarPromptRules.asks]): its words.
   final int ask;
+
+  /// The one-month ask (StarPromptRules.monthUntil): its sticker and words.
+  final bool month;
 
   /// The ask's two lines under the title: why, and the plea. Past the last,
   /// the last's.
@@ -99,6 +114,16 @@ class StarPromptDialog extends StatelessWidget {
 
   /// The picture: 576 px, the 192 dp it is drawn at most, at 3×.
   static const asset = 'assets/star/star_whale.webp';
+
+  /// The one-month sticker: 720 px, its 240 dp at 3× (it carries words, so
+  /// it is drawn larger).
+  static const monthAsset = 'assets/star/star_month1.webp';
+  static const monthPictureMax = 240.0;
+
+  /// The one-month sticker's words are Chinese: other languages keep the
+  /// whale girl with her star.
+  static String monthAssetFor(BuildContext context) =>
+      Localizations.localeOf(context).languageCode == 'zh' ? monthAsset : asset;
 
   /// The picture's side: 30 % of the height the dialog may take, within these.
   static const pictureMax = 192.0;
@@ -117,7 +142,7 @@ class StarPromptDialog extends StatelessWidget {
     final colors = DshColors.of(context);
     final l10n = context.l10n;
     final scale = MediaQuery.textScalerOf(context);
-    final (body, plea) = words(l10n, ask);
+    final (body, plea) = month ? (l10n.starMonthBody, l10n.starMonthPlea) : words(l10n, ask);
     const quietSize = Size.fromHeight(44);
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
@@ -125,19 +150,24 @@ class StarPromptDialog extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final side = (constraints.maxHeight * 0.3).clamp(pictureMin, pictureMax);
+          final side = (constraints.maxHeight * (month ? 0.36 : 0.3)).clamp(
+            pictureMin,
+            month ? monthPictureMax : pictureMax,
+          );
           return SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(gutter, 20, gutter, 12),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(child: StarPicture(side: side)),
+                Center(
+                  child: StarPicture(side: side, asset: month ? monthAssetFor(context) : asset),
+                ),
                 const SizedBox(height: 14),
                 Semantics(
                   header: true,
                   child: BalancedText(
-                    l10n.starPromptTitle(hours),
+                    month ? l10n.starMonthTitle : l10n.starPromptTitle(hours),
                     key: const ValueKey('star-title'),
                     style: theme.textTheme.titleLarge,
                   ),
@@ -156,7 +186,9 @@ class StarPromptDialog extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600),
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 14),
+                const _WhaleIslandStarInviteCard(),
+                const SizedBox(height: 14),
                 FilledButton.icon(
                   key: const ValueKey('star-go'),
                   style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
@@ -185,6 +217,119 @@ class StarPromptDialog extends StatelessWidget {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// Compact `GlassSurface` Whale Island 3D cabin preview card embedded inside
+/// [StarPromptDialog], letting people explore the 360° diorama before starring.
+class _WhaleIslandStarInviteCard extends ConsumerWidget {
+  const _WhaleIslandStarInviteCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final account = ref.watch(workshopAccountProvider);
+    final signedIn = account.phase == WorkshopAccountPhase.signedIn;
+    // The island this person would get, and the snapshot the 360° stage saved
+    // of it if they have already looked around.
+    final dna = WhaleIslandDna.previewFor(
+      githubId: signedIn ? account.id : null,
+      login: signedIn ? account.login : null,
+    );
+    final cachedPreview = ref
+        .watch(whaleIslandPreviewBytesProvider(WhaleIslandPreviewKey(dnaHash: dna.dnaHash, serialNo: null, starLit: false)))
+        .value;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final surfaces = DshSurfaces.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final l10n = context.l10n;
+    final cardStyle = dark
+        ? null
+        : surfaces.card.copyWith(
+            fill: scheme.surfaceContainerLow.withValues(alpha: 0.78),
+            fallbackFill: scheme.surfaceContainerLow,
+            hairline: surfaces.card.hairline.withValues(alpha: 0.10),
+          );
+    return GlassSurface(
+      key: const ValueKey('star-whale-island-preview'),
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusMd,
+      style: cardStyle,
+      padding: const EdgeInsets.all(10),
+      onTap: () {
+        Feel.tap();
+        unawaited(showWhaleIslandStageSheet(context));
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              WhaleIslandCoverThumbnail(
+                theme: dna.theme,
+                cachedPreview: cachedPreview,
+                width: 68,
+                height: 48,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      l10n.whaleIslandStarPromptCardTitle,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurface,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      l10n.whaleIslandStarPromptCardSub,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: GlassSurface(
+              key: const ValueKey('star-whale-island-preview-btn'),
+              tier: GlassTier.pill,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(AppIcons.generating, size: 12, color: scheme.primary),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      l10n.whaleIslandStarPromptPreviewBtn,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(AppIcons.disclosure, size: 12, color: scheme.primary),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -245,9 +390,11 @@ class BalancedText extends StatelessWidget {
 /// never cropped. She rises in with a little bob; with animations off she is
 /// simply there.
 class StarPicture extends StatelessWidget {
-  const StarPicture({super.key, required this.side});
+  const StarPicture({super.key, required this.side, this.asset = StarPromptDialog.asset});
 
   final double side;
+
+  final String asset;
 
   /// The bob's length.
   static const entrance = Duration(milliseconds: 560);
@@ -268,7 +415,7 @@ class StarPicture extends StatelessWidget {
               gradient: RadialGradient(colors: [glow, glow.withValues(alpha: 0)], stops: const [0.3, 1]),
             ),
           ),
-          Image.asset(StarPromptDialog.asset, fit: BoxFit.contain, excludeFromSemantics: true),
+          Image.asset(asset, fit: BoxFit.contain, excludeFromSemantics: true),
         ],
       ),
     );

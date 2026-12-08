@@ -14,6 +14,7 @@ import 'hosts_state.dart';
 import '../runtime/local_paths.dart';
 import 'read_list_cache.dart';
 import 'read_list_identity.dart';
+import 'reply_versions_state.dart';
 import 'settings_state.dart';
 import 'workspaces_state.dart';
 
@@ -255,25 +256,28 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
         });
       }
     });
-    // session/list includes archived sessions; the workspace stream says which.
-    final workspaces = conn.client.watchWorkspaces().listen((update) {
-      if (!r.mounted) return;
-      final archived = switch (update) {
-        WorkspaceBaseline(:final archivedSessionIds) => archivedSessionIds,
-        WorkspaceArchivedUpdate(:final archivedSessionIds) => archivedSessionIds,
-        _ => null,
-      };
-      if (archived == null) return;
-      _archived = archived.toSet();
+    // Listening to hostEvents alone does not start the mux; ensure `$events`
+    // opens even if workspacesProvider is overridden or not yet subscribed.
+    unawaited(conn.client.mux.start().then<void>((_) {}, onError: (Object _) {}));
+    // session/list includes archived sessions; workspacesProvider owns the
+    // single workspace/follow stream and exposes archivedSessionIds.
+    void syncArchived(List<String>? archived, {required bool emit}) {
+      if (!r.mounted || archived == null) return;
+      final next = archived.toSet();
+      if (next.length == _archived.length && _archived.containsAll(next)) return;
+      _archived = next;
       // While a list loads, it picks the new set up itself.
-      if (state.hasValue && !state.isLoading) state = AsyncData(_visible());
-    }, onError: (_) {});
+      if (emit && state.hasValue && !state.isLoading) state = AsyncData(_visible());
+    }
+
+    final archivedProvider = workspacesProvider.select((w) => w.ready ? w.archivedSessionIds : null);
+    syncArchived(r.read(archivedProvider), emit: false);
+    r.listen<List<String>?>(archivedProvider, (_, next) => syncArchived(next, emit: true));
     ref.onDispose(() {
       _debounce?.cancel();
       _titlesLanded?.cancel();
       _titlesLanded = null;
       unawaited(sub.cancel());
-      unawaited(workspaces.cancel());
     });
     return _buildRead = _load(r, conn.client, seq, identity);
   }
@@ -981,6 +985,7 @@ class CurrentSessionController extends Notifier<String?> {
     final host = ref.read(activeHostProvider);
     ref.read(pendingSessionFolderProvider.notifier).select(null);
     state = sessionId;
+    if (sessionId != null) unawaited(ref.read(replyVersionsProvider.notifier).select(host, sessionId));
     unawaited(_persist(host, sessionId));
   }
 

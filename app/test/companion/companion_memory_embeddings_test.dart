@@ -223,8 +223,7 @@ void main() {
     final encodedBeforeInvitation = encoded.length;
     expect(await embeddings.rank(store: store, characterId: c, query: '聊聊咖啡', isCurrent: () => true), isEmpty);
     expect(encoded.skip(encodedBeforeInvitation), isEmpty);
-    // Different strings are a service-level contract; the real chat Agent
-    // supplies the same user source to query and explicitUserInput.
+    // The model may shorten the query while the invitation remains the person's actual words.
     final invited = await embeddings.rank(
       store: store, characterId: c, query: '咖啡', explicitInput: '聊聊咖啡', isCurrent: () => true,
     );
@@ -252,20 +251,23 @@ void main() {
 
     final recallSource = store.submitMessage(
       id: id(), sessionId: 'light:embedding-test', characterId: c,
-      text: '今天先随便聊几句。', saidAtUtc: now, offsetMinutes: 0,
+      text: '聊聊咖啡', saidAtUtc: now, offsetMinutes: 0,
     );
     final recallTurn = store.beginAgentTurn(
       messageId: recallSource['id']! as String,
       expectedSourceRev: recallSource['source_rev']! as int,
       shownCardRevisions: const {},
     )['id']! as String;
+    final uninvitedIds = await memory.recallIds('聊聊咖啡', characterId: c, isCurrent: () => true);
+    expect(uninvitedIds, isEmpty);
     final actualRankedIds = await memory.recallIds(
-      '聊聊咖啡', characterId: c, isCurrent: () => store.isAgentTurnCurrent(recallTurn),
+      '咖啡', explicitUserInput: recallSource['text']! as String,
+      characterId: c, isCurrent: () => store.isAgentTurnCurrent(recallTurn),
     );
     expect(actualRankedIds, [walk.targetId]);
     final recalled = store.applyAgentMemoryTool(
       turnId: recallTurn, callId: 'ranked-coffee', toolName: 'recall',
-      input: {'query': '聊聊咖啡'}, rankedRecallIds: actualRankedIds,
+      input: {'query': '咖啡'}, rankedRecallIds: actualRankedIds,
     );
     expect(recalled.applied, isTrue);
     expect(recalled.recallSelection!.ids, [walk.targetId]);
@@ -276,7 +278,7 @@ void main() {
     )['shown_cards'], {walk.targetId!: ordinaryCard['row_rev']});
     final replayed = store.applyAgentMemoryTool(
       turnId: recallTurn, callId: 'ranked-coffee', toolName: 'recall',
-      input: {'query': '聊聊咖啡'}, rankedRecallIds: actualRankedIds,
+      input: {'query': '咖啡'}, rankedRecallIds: actualRankedIds,
     );
     expect(replayed.replayed, isTrue);
     expect(replayed.recallSelection!.ids, [walk.targetId]);
@@ -329,6 +331,64 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  for (final outcome in ['ready', 'missing', 'failed']) {
+    test('inspecting a failed local encoder again can report $outcome', () async {
+      final card = shared('我们去过山谷边的书店。');
+      final release = Completer<void>();
+      var loads = 0;
+      native = (call) async {
+        if (call.method == 'load') {
+          if (++loads == 1) throw PlatformException(code: 'embedding_unavailable');
+          await release.future;
+          if (outcome == 'failed') throw PlatformException(code: 'embedding_unavailable');
+          return outcome == 'ready' ? {'modelKey': 'installed-model', 'dimensions': 512} : null;
+        }
+        final texts = (call.arguments as Map)['texts'] as List;
+        return [for (final _ in texts) unit(0)];
+      };
+      Future<List<MemoryRow>?> rank() =>
+          embeddings.rank(store: store, characterId: null, query: '书店', isCurrent: () => true);
+      expect(await rank(), isNull);
+      expect(embeddings.status, CompanionMemoryModelStatus.failed);
+      expect(await rank(), isNull);
+      expect(calls.map((call) => call.method), ['load']);
+
+      final first = embeddings.ensureReady();
+      final second = embeddings.ensureReady();
+      release.complete();
+      expect(await Future.wait([first, second]), [outcome == 'ready', outcome == 'ready']);
+      expect(calls.map((call) => call.method), ['load', 'load']);
+      expect(embeddings.status, switch (outcome) {
+        'ready' => CompanionMemoryModelStatus.ready,
+        'missing' => CompanionMemoryModelStatus.notDownloaded,
+        _ => CompanionMemoryModelStatus.failed,
+      });
+      final rows = await rank();
+      if (outcome == 'ready') {
+        expect(rows!.map((row) => row['id']), [card['id']]);
+        expect(calls.map((call) => call.method), ['load', 'load', 'embed', 'embed']);
+      } else {
+        expect(rows, isNull);
+        expect(calls.map((call) => call.method), ['load', 'load']);
+      }
+    });
+  }
+
+  test('an automatic missing-model result preserves a failed download until the next inspection', () async {
+    shared('书店');
+    native = (call) async {
+      if (call.method == 'directory') throw PlatformException(code: 'embedding_unavailable');
+      return null;
+    };
+    await expectLater(embeddings.download(), throwsA(isA<PlatformException>()));
+    expect(embeddings.status, CompanionMemoryModelStatus.failed);
+    expect(await embeddings.rank(store: store, characterId: null, query: '书店', isCurrent: () => true), isNull);
+    expect(embeddings.status, CompanionMemoryModelStatus.failed);
+    expect(await embeddings.ensureReady(), isFalse);
+    expect(embeddings.status, CompanionMemoryModelStatus.notDownloaded);
+    expect(calls.map((call) => call.method), ['directory', 'load', 'load']);
   });
 
   test('missing optional model is null without downloading and empty candidates need no native call', () async {

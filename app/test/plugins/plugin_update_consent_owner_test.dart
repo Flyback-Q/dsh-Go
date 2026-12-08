@@ -2,6 +2,7 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/plugins_state.dart';
 import 'package:dsh_app/state/read_list_identity.dart';
+import 'package:dsh_app/ui/plugins/market_disclaimer.dart';
 import 'package:dsh_app/ui/plugins/market_tab.dart';
 import 'package:dsh_app/ui/plugins/plugin_widgets.dart';
 import 'package:dsh_app/ui/plugins/plugins_screen.dart';
@@ -54,6 +55,7 @@ void main() {
         testApp(
           const PluginsScreen(initialTab: PluginsTab.market),
           overrides: [
+            marketDisclaimerProvider.overrideWithBuild((ref, notifier) => true),
             activeHostProvider.overrideWith(FixedHost.new),
             switchConnectionProvider.overrideWith(() => SwitchConnection(ah)),
             activeConnectionProvider.overrideWith((ref) => ref.watch(switchConnectionProvider)),
@@ -75,7 +77,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, '更新到 0.4.0'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.textContaining('会先卸载 0.3.0，再安装 0.4.0'), findsOneWidget);
+      expect(find.textContaining('更新会先卸载 0.3.0，再装 0.4.0'), findsOneWidget);
       if (['other', 'roundtrip', 'no-frame'].contains(mode)) {
         c.read(activeHostProvider.notifier).select(HostRef.ssh('fake-host'));
         c.read(switchConnectionProvider.notifier).set(bh);

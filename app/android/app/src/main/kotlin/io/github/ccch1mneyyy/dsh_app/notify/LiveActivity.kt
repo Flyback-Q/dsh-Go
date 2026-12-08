@@ -21,6 +21,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.MainActivity
 import io.github.ccch1mneyyy.dsh_app.R
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker
 import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.pet.PetOverlay
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
@@ -340,12 +341,12 @@ object LiveActivity {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val pauseLabel = AppStrings.get(ctx, if (c.phonePaused) R.string.live_phone_resume else R.string.live_phone_pause)
-            builder.addAction(Notification.Action.Builder(null, pauseLabel, pause).build())
+            builder.addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(pauseLabel), pause).build())
             val stop = PendingIntent.getService(
                 ctx, ID, DshService.phoneStopIntent(ctx, c.phoneTaskId),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            builder.addAction(Notification.Action.Builder(null, AppStrings.get(ctx, R.string.service_stop_phone), stop).build())
+            builder.addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(AppStrings.get(ctx, R.string.service_stop_phone)), stop).build())
         }
         val icon = picture?.let(Icon::createWithBitmap) ?: Icon.createWithResource(ctx, R.mipmap.ic_launcher)
         XiaomiFocus.apply(ctx, builder, c, icon)

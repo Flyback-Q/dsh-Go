@@ -1,10 +1,12 @@
 import { CompanionError, MAX_BODY_BYTES, invalid, ioError } from "./schema.js";
 import { createCompanionStore } from "./store.js";
-import { contextId, FULL_PRESET, validatePromptContext } from './prompt-context.js';
+import { contextId, FULL_PRESET, validatePhoneBinding, validatePromptContext } from './prompt-context.js';
+import { modelRestorationEvents } from './phone-ownership.js';
 import { createRecallCoordinator } from "./recall.js";
 import { recallError } from "./recall-schema.js";
 import { createCompanionAuxiliaryRoutes } from './auxiliary.js';
 import { createCompanionLookupRoutes } from './lookup.js';
+import { createSessionToolRoutes } from './session-tools.js';
 
 const ROOT = "/dsh-go/v1/companion";
 
@@ -75,7 +77,7 @@ function readJson(req, maxBytes = MAX_BODY_BYTES, strictKeys = false) {
 // Store construction does no I/O, including on hosts that never open this page.
 export function createCompanionRoutes({ send, store = createCompanionStore(), signals, ctx, promptContext,
   recall = createRecallCoordinator({ store, promptContext }) }) {
-  let tasks;
+  let tasks, sessionTools;
   const auxiliary = createCompanionAuxiliaryRoutes({ ctx, send, readJson });
   const lookup = createCompanionLookupRoutes({ ctx, send, readJson, resolve: auxiliary.resolve });
   function usageRoute(req) {
@@ -98,7 +100,10 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
     // resolve a new Agent with the same id to authenticate an old receipt.
     return promptContext.usageSnapshot(Object.fromEntries(names.map(name => [name, params.get(name)])));
   }
-  async function promptRoute(req) {
+  async function promptRoute(req, kind) {
+    const restoringModel = kind === 'restore-model';
+    const bindingPhone = kind === 'phone-memory/bind';
+    const rebindingPhone = kind === 'phone-memory/rebind';
     const connection = ctx?.get('connection');
     if (!promptContext || typeof connection?.admit !== 'function') {
       throw new CompanionError(503, 'unavailable', 'Companion prompt context is unavailable');
@@ -107,7 +112,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
     if (admission?.peer?.principal?.kind !== 'owner') {
       throw new CompanionError(admission?.rejection ?? 403, 'forbidden', 'Companion prompt context requires the host owner');
     }
-    if (req.method !== 'GET' && req.method !== 'POST') {
+    if (req.method !== 'POST' && (req.method !== 'GET' || restoringModel || bindingPhone || rebindingPhone)) {
       throw new CompanionError(405, 'invalid-request', 'Use GET or POST');
     }
     let body;
@@ -115,7 +120,16 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       if (String(req.headers['content-type']).split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
         throw new CompanionError(415, 'content-type', 'Content-Type must be application/json');
       }
-      body = validatePromptContext(await readJson(req, 32768));
+      if (restoringModel) {
+        body = await readJson(req);
+        const model = body?.model;
+        if (!model || !contextId(model.provider) || !contextId(model.model) ||
+            (model.reasoningEffort !== undefined && !contextId(model.reasoningEffort))) throw invalid();
+      } else if (bindingPhone || rebindingPhone) {
+        body = validatePhoneBinding(await readJson(req, MAX_BODY_BYTES, true), { allowIfUnowned: rebindingPhone });
+      } else {
+        body = validatePromptContext(await readJson(req, 1024 * 1024));
+      }
     }
     const sessionId = body?.sessionId ?? new URL(req.url, 'http://dsh-go.invalid').searchParams.get('sessionId');
     if (!contextId(sessionId)) throw invalid();
@@ -133,6 +147,38 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
     const current = () => ctx.get('agents')?.get(sessionId) === found.agent &&
       found.agent.session === session && presets.presetForSession(session) === FULL_PRESET;
     if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
+    if (restoringModel) {
+      const { agent } = found;
+      const llm = (agent.loopCtx ?? agent.ctx)?.get('llm');
+      const selected = agent.model?.current();
+      const { provider, model, reasoningEffort } = body.model;
+      const events = modelRestorationEvents(session);
+      if (!events || typeof llm?.resolveCallConfig !== 'function' ||
+          typeof agent.model?.select !== 'function') {
+        throw new CompanionError(409, 'model-restore-unavailable', 'Restore requires a clean companion session');
+      }
+      if (selected?.provider !== provider || selected?.model !== model || selected?.reasoningEffort !== reasoningEffort) {
+        // Preserve an intervening explicit selection, even in a blank session.
+        const seq = session.seq;
+        if (events.some(e => e?.type === 'model/selection')) {
+          throw new CompanionError(409, 'selection-changed', 'The session already has a different model selection');
+        }
+        const restore = { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
+        try { await llm.resolveCallConfig(restore); }
+        catch { throw new CompanionError(409, 'model-unavailable', 'The previous companion model is unavailable'); }
+        if (!current() || session.seq !== seq) throw new CompanionError(409, 'selection-changed', 'Companion session changed');
+        agent.model.select(restore);
+      }
+      return { sessionId, model: agent.model.current() };
+    }
+    if (bindingPhone || rebindingPhone) {
+      const bound = rebindingPhone
+        ? promptContext.rebindPhone(found.agent, body)
+        : promptContext.bindPhone(found.agent, body);
+      await promptContext.flushPhone(found.agent, { expected: bound });
+      if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
+      return bound;
+    }
     if (!body) return promptContext.info(found.agent);
     const memoryTicket = promptContext.captureMemory(found.agent);
     const recalled = body.query === undefined || !memoryTicket.allowed
@@ -149,7 +195,12 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       if (event?.type === 'user/message' && event.data?.source?.kind === 'user' &&
           event.data.source.principal === undefined) { lastHumanAt = event.time; break; }
     }
-    return promptContext.prepare(found.agent, body, recalled, lastHumanAt, memoryTicket);
+    const prepared = promptContext.prepare(found.agent, body, recalled, lastHumanAt, memoryTicket);
+    if (body.phoneMemory) {
+      await promptContext.flushPhone(found.agent, { bestEffort: true });
+      if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
+    }
+    return prepared;
   }
   const routes = new Map([
     [ROOT, { method: "GET", run: () => store.getSnapshot() }],
@@ -175,19 +226,39 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
           return true;
         }
       }
+      if (path.startsWith(ROOT + '/session-tools/')) {
+        sessionTools ??= createSessionToolRoutes({ ctx, readJson, send });
+        if (await sessionTools.handle(req, res, path)) return true;
+      }
       if (await auxiliary.handle(req, res, path)) return true;
       if (await lookup.handle(req, res, path)) return true;
       if (signals && await signals.handle(req, res, path, send)) return true;
       const isRecall = path === `${ROOT}/recall` || path.startsWith(`${ROOT}/recall/`);
       try {
+        if (path === `${ROOT}/screen-lines`) {
+          const admission = ctx?.get('connection')?.admit(req);
+          if (admission?.peer?.principal?.kind !== 'owner') {
+            throw new CompanionError(admission?.rejection ?? 403, 'forbidden', 'Screen lines require the host owner');
+          }
+          if (req.method !== 'POST') throw new CompanionError(405, 'invalid-request', 'Use POST');
+          if (String(req.headers['content-type']).split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+            throw new CompanionError(415, 'content-type', 'Content-Type must be application/json');
+          }
+          const screenLines = ctx.get('dshGoCompanionScreenLines');
+          if (!screenLines) throw new CompanionError(503, 'screen-lines-unavailable', 'Screen lines are unavailable');
+          const result = await screenLines.append(await readJson(req), () => !res.destroyed);
+          if (!res.destroyed) send(res, 200, result);
+          return true;
+        }
         if (path === `${ROOT}/usage`) {
           const result = usageRoute(req);
           req.resume();
           if (!res.destroyed) send(res, 200, result);
           return true;
         }
-        if (path === `${ROOT}/prompt-context`) {
-          const result = await promptRoute(req);
+        if (path === `${ROOT}/prompt-context` || path === `${ROOT}/restore-model` ||
+            path === `${ROOT}/phone-memory/bind` || path === `${ROOT}/phone-memory/rebind`) {
+          const result = await promptRoute(req, path.slice(ROOT.length + 1));
           req.resume();
           if (!res.destroyed) send(res, 200, result);
           return true;
@@ -228,6 +299,6 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       }
       return true;
     },
-    dispose() { lookup.dispose(); auxiliary.dispose(); },
+    dispose() { lookup.dispose(); auxiliary.dispose(); return sessionTools?.dispose(); },
   };
 }

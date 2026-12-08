@@ -9,12 +9,14 @@
 ///   one, by a client-made id), `POST .../memories/delete`, `.../clear`.
 ///
 /// Writes carry `storeId` + `expectedRevision`; a 409 means someone else wrote
-/// first: read again, never replay with the new revision. Only HTTP carriers
-/// reach the bridge (not the relay); a 404 without a code means an older
-/// bridge. Refusals throw [DshRemoteException] `companion/<code>`.
+/// first: read again, never replay with the new revision. HTTP carriers reach
+/// the bridge; screen lines also have a typed RPC branch for relay carriers.
+/// A 404 without a code means an older bridge. Bridge refusals throw
+/// [DshRemoteException] `companion/<code>`.
 library;
 
 import 'carrier.dart';
+import 'companion_signals.dart' show companionScalarText;
 import 'connection.dart';
 import 'dsh_go_api.dart';
 import 'errors.dart';
@@ -386,8 +388,10 @@ class CompanionPromptCapability {
     this.memoryMode = 'query',
     this.memoryEpoch,
     this.phoneMemory = false,
+    int? phoneMemoryVersion,
+    this.selectedPage = false,
     this.chatUsage = false,
-  });
+  }) : phoneMemoryVersion = phoneMemoryVersion ?? (phoneMemory ? 2 : 0);
   final String instanceId;
   final String sessionId;
   final int profileRevision;
@@ -405,6 +409,12 @@ class CompanionPromptCapability {
   /// The runtime can attach the phone's already selected block to this
   /// request without writing it into the Session or system projections.
   final bool phoneMemory;
+
+  /// v3 preserves the phone's selected layers and source labels, and supports deviceContext.
+  final int phoneMemoryVersion;
+
+  /// This bridge accepts a shared page in the matching request-only sidecar.
+  final bool selectedPage;
 
   /// Owner-only observations for marked ordinary chat calls. This is not
   /// complete billing coverage for background, compaction, or other agents.
@@ -428,6 +438,10 @@ class CompanionPromptCapability {
         revision > 9007199254740991 ||
         (memoryMode != 'query' && memoryMode != 'automatic' && memoryMode != 'phone') ||
         (map.containsKey('phoneMemory') && map['phoneMemory'] is! bool) ||
+        (map.containsKey('phoneMemoryVersion') &&
+            (map['phoneMemory'] != true ||
+                map['phoneMemoryVersion'] is! int ||
+                (map['phoneMemoryVersion'] as int) < 2)) ||
         (map.containsKey('chatUsage') && map['chatUsage'] is! bool) ||
         (memoryMode == 'phone' && map['phoneMemory'] != true) ||
         (map.containsKey('memoryEpoch') &&
@@ -443,6 +457,8 @@ class CompanionPromptCapability {
       memoryMode: memoryMode!,
       memoryEpoch: memoryEpoch,
       phoneMemory: map['phoneMemory'] == true,
+      phoneMemoryVersion: map['phoneMemoryVersion'] as int?,
+      selectedPage: map['selectedPage'] == true,
       chatUsage: map['chatUsage'] == true,
     );
   }
@@ -547,6 +563,166 @@ extension CompanionApi on DshClient {
       return null;
     }
     return _promptCapability(path, response, sessionId);
+  }
+
+  /// Keep an already spoken screen line in its bound conversation, without
+  /// another model request. Only a pre-admission schema refusal permits sending
+  /// the original five fields to an older bridge. [canRetry] rechecks that
+  /// the caller still owns this delivery after the refusal arrives. [retryText]
+  /// can supply corrected words, or null when the original has left history.
+  Future<void> appendCompanionScreenLine({
+    required String sessionId,
+    required String id,
+    required String text,
+    required int saidAtUtc,
+    required ModelSelection source,
+    String? saw,
+    bool Function()? canRetry,
+    String? Function()? retryText,
+  }) async {
+    if (saw != null && (saw.runes.length > 20 || saw.contains('\u0000') || !companionScalarText(saw, controls: true))) {
+      throw ArgumentError.value(saw, 'saw');
+    }
+    final line = <String, Object?>{
+      'sessionId': sessionId,
+      'id': id,
+      'text': text,
+      if (saw != null && saw.isNotEmpty) 'saw': saw,
+      'saidAtUtc': saidAtUtc,
+      'source': {'provider': source.provider, 'model': source.model},
+    };
+    bool prepareRetry() {
+      if (!(canRetry?.call() ?? true)) return false;
+      if (retryText != null) {
+        final words = retryText();
+        if (words == null) return false;
+        line['text'] = words;
+      }
+      line.remove('saw');
+      return true;
+    }
+    if (!canReachDshGo) {
+      // No ordinary prompt fields: an older codec must reject this branch
+      // before it could admit a user message or start a model turn.
+      Future<Object?> append() => rpc.call('session/prompt', {
+        'request': {'kind': 'companion-screen-line', ...line},
+      }, const Duration(seconds: 8));
+      try {
+        await append();
+      } on DshRemoteException catch (error) {
+        if (!line.containsKey('saw') ||
+            !const {'gateway/arguments-invalid', 'gateway/input-invalid'}.contains(error.code) ||
+            !prepareRetry()) {
+          rethrow;
+        }
+        await append();
+      }
+      return;
+    }
+    const path = '$dshGoCompanionPath/screen-lines';
+    var response = await _bridge.postJson(path, line, timeout: const Duration(seconds: 8));
+    if (line.containsKey('saw') && response.statusCode == 400 && response.contentType == 'application/json' &&
+        _codeOf(response) == 'companion/invalid-request' && prepareRetry()) {
+      // The old bridge rejects unknown fields before it resolves the Agent or admits the line.
+      response = await _bridge.postJson(path, line, timeout: const Duration(seconds: 8));
+    }
+    if (response.statusCode != 200 && response.statusCode != 202) throw companionHttpError(path, response);
+    if (asMap(tryDecodeJson(response.text))?['status'] == 'dropped') {
+      throw const DshRemoteException('companion/screen-line-dropped', 'Companion screen line was dropped');
+    }
+  }
+
+  /// Bind a clean room to the phone archive before it can receive screen lines.
+  /// No user request, context lease or usage receipt is prepared. False means
+  /// an older bridge/engine or relay; other failures throw for caller policy.
+  Future<bool> bindCompanionPhoneMemory({
+    required String sessionId,
+    required String archiveId,
+    required int controlRevision,
+    required int historyAfterSeq,
+  }) => _postPhoneMemoryBinding(
+    '$dshGoCompanionPath/phone-memory/bind',
+    sessionId: sessionId,
+    archiveId: archiveId,
+    controlRevision: controlRevision,
+    historyAfterSeq: historyAfterSeq,
+  );
+
+  /// Explicitly adopt an existing full-mode companion session into the phone
+  /// archive so it can continue receiving phone memory across restarts. When
+  /// [ifUnowned] is true, the bridge refuses to overwrite an existing different
+  /// phone ownership (used for automatic pre-1.7.0 legacy adoption). False
+  /// means an older bridge/engine or relay; other failures throw for caller policy.
+  Future<bool> rebindCompanionPhoneMemory({
+    required String sessionId,
+    required String archiveId,
+    required int controlRevision,
+    required int historyAfterSeq,
+    bool ifUnowned = false,
+  }) => _postPhoneMemoryBinding(
+    '$dshGoCompanionPath/phone-memory/rebind',
+    sessionId: sessionId,
+    archiveId: archiveId,
+    controlRevision: controlRevision,
+    historyAfterSeq: historyAfterSeq,
+    ifUnowned: ifUnowned,
+  );
+
+  Future<bool> _postPhoneMemoryBinding(
+    String path, {
+    required String sessionId,
+    required String archiveId,
+    required int controlRevision,
+    required int historyAfterSeq,
+    bool ifUnowned = false,
+  }) async {
+    if (!canReachDshGo) return false;
+    final expected = <String, Object?>{
+      'sessionId': sessionId,
+      'archiveId': archiveId,
+      'controlRevision': controlRevision,
+      'historyAfterSeq': historyAfterSeq,
+    };
+    final payload = <String, Object?>{...expected, if (ifUnowned) 'ifUnowned': true};
+    final response = await _bridge.postJson(path, payload, timeout: const Duration(seconds: 8));
+    final code = _codeOf(response);
+    if (response.statusCode == 404 && (code == null || code == 'route-not-found' || code == 'companion/not-found') ||
+        response.statusCode == 409 && code == 'companion/phone-memory-unsupported') {
+      return false;
+    }
+    if (response.statusCode != 200) throw companionHttpError(path, response);
+    final body = asMap(tryDecodeJson(response.text));
+    if (response.contentType != 'application/json' || body == null ||
+        expected.entries.any((entry) => body[entry.key] != entry.value)) {
+      throw const DshProtocolException('Unconfirmed companion phone memory binding');
+    }
+    return true;
+  }
+
+  /// Restore a replaced companion session without changing the Host default.
+  /// An old bridge or relay can already have the desired default. If it does
+  /// not, keep the requested model for a later retry on an upgraded host.
+  Future<void> restoreCompanionSessionModel(String sessionId, ModelSelection model) async {
+    bool same(ModelSelection? selected) =>
+        selected?.provider == model.provider &&
+        selected?.model == model.model &&
+        selected?.reasoningEffort == model.reasoningEffort;
+    if (canReachDshGo) {
+      const path = '$dshGoCompanionPath/restore-model';
+      final response = await _bridge.postJson(path, {'sessionId': sessionId, 'model': model.toJson()});
+      if (response.statusCode == 200) {
+        final body = asMap(tryDecodeJson(response.text));
+        if (body?['sessionId'] == sessionId && same(ModelSelection.fromJson(body?['model']))) return;
+        throw const DshProtocolException('Unconfirmed companion model restoration');
+      }
+      if (response.statusCode != 404 || (_codeOf(response) != null && _codeOf(response) != 'companion/not-found')) {
+        throw companionHttpError(path, response);
+      }
+    }
+    final projection = await projections(sessionId);
+    if (projection == null) throw const DshRemoteException('session/not-found', 'Missing companion session');
+    if (same(projection.nextModel ?? (await listModels()).defaultSelection)) return;
+    throw const DshRemoteException('companion/model-restore-unavailable', 'Select the previous model on this host');
   }
 
   /// Send the pure App plan's update, then prompt with the SAME requestId.

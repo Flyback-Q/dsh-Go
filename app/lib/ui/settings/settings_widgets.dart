@@ -3,8 +3,8 @@
 // See THIRD_PARTY_NOTICES.md.
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../../feel/feel.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart' show ListPageRow;
 import '../common/overview_card.dart' show OverviewChevron;
@@ -257,9 +257,8 @@ class SettingsSwitchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fluid = AppMotion.fluid(context);
     void change(bool next) {
-      if (fluid) HapticFeedback.selectionClick();
+      Feel.toggle(next);
       onChanged!(next);
     }
 
@@ -448,7 +447,10 @@ class SettingsSliderTile extends StatelessWidget {
                 children: [
                   Expanded(child: Text(title, style: settingsTitleStyle(context))),
                   const SizedBox(width: 12),
-                  Text(label(v), style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                  Text(
+                    label(v),
+                    style: AppType.tabular(theme.textTheme.bodyMedium!.copyWith(color: scheme.onSurfaceVariant)),
+                  ),
                 ],
               ),
             ),
@@ -466,7 +468,7 @@ class SettingsSliderTile extends StatelessWidget {
                 onChanged: (raw) {
                   final next = _snap(raw);
                   if (next == _snap(v)) return;
-                  HapticFeedback.selectionClick();
+                  Feel.tick();
                   onChanged(next);
                 },
                 onChangeEnd: (raw) => onChangeEnd(_snap(raw)),

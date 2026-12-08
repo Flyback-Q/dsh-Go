@@ -495,7 +495,7 @@ class DeferredTavern implements Tavern, TavernSPresetPageLifecycle {
   }
 
   @override
-  Future<void> selectSibling(String chatId, String nodeId, int index) async =>
+  Future<void> selectSibling(String chatId, String nodeId, [int? index]) async =>
       (await _ready).selectSibling(chatId, nodeId, index);
 
   @override
@@ -722,6 +722,12 @@ class DeferredTavern implements Tavern, TavernSPresetPageLifecycle {
   @override
   Future<TavernPresetSelection> presetSelection({String? chatId}) async =>
       (await _ready).presetSelection(chatId: chatId);
+
+  @override
+  Future<void> updateDefaultPresetNumbers(Map<String, num> fields) {
+    final changes = Map<String, num>.of(fields);
+    return _ready.then((engine) => engine.updateDefaultPresetNumbers(changes));
+  }
 
   @override
   Future<void> setDefaultPreset(String? presetId) async => (await _ready).setDefaultPreset(presetId);

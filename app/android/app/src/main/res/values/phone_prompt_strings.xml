@@ -3,6 +3,7 @@
     <string name="phone_prompt_approval_title">鲸鱼娘 · Approval</string>
     <string name="phone_prompt_review_title">鲸鱼娘 · Review needed</string>
     <string name="phone_prompt_native_title">鲸鱼娘 · Phone control</string>
+    <string name="phone_confirm_plan_apps">Allow 鲸鱼娘 to operate these apps during this task?\n%1$s</string>
     <string name="phone_prompt_handoff_title">鲸鱼娘 · Your turn</string>
     <string name="phone_prompt_allow_once">Allow once</string>
     <string name="phone_prompt_allow_app">Allow this turn</string>

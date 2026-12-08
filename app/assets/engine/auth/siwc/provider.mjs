@@ -13,8 +13,11 @@ const hostRequire = createRequire(testPrefix
 const llmPackage = pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-llm/package.json'))
 const piAi = new URL('../../@earendil-works/pi-ai/dist/', llmPackage)
 const [
-  { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, LlmAdapter, LlmError, attributionHeaders, resolveRetryPolicy },
-  { convertResponsesMessages, convertResponsesTools, processResponsesStream },
+  {
+    CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, LlmAdapter, LlmError,
+    attributionHeaders, offloadedImageText, resolveRetryPolicy, textOnlyImageText,
+  },
+  { convertResponsesMessages, convertResponsesTools, cumulativeOpenAIUsage, processResponsesStream },
   { AssistantMessageEventStream },
 ] = await Promise.all([
   import(pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-llm')).href),
@@ -42,40 +45,55 @@ function argumentsObject(raw) {
   throw new LlmError('A local function call has invalid JSON arguments.', 'INVALID_REQUEST')
 }
 
-function piMessages(messages, model, scope) {
-  return messages.map(({ role, content, source, toolCallId, isError }) => {
+async function piMessages(messages, model, scope, readImage) {
+  const transcript = []
+  for (const { role, content, source, toolCallId, isError } of messages) {
     const replay = source?.replayState
     const sameGrant = scope && source?.provider === PROVIDER && source.model === model.id &&
       replay?.response?.version === 1 && replay.response.scope === scope
-    const blocks = content.flatMap((block, index) => {
+    const blocks = []
+    for (const [index, block] of content.entries()) {
       switch (block.type) {
         case 'text': {
           const phase = sameGrant && replay.blocks?.[index]
-          return [isMessagePhase(phase) ? { ...block, textSignature: JSON.stringify(phase) } : block]
+          blocks.push(isMessagePhase(phase) ? { ...block, textSignature: JSON.stringify(phase) } : block)
+          break
         }
-        case 'tool-call': return [{
-          type: 'toolCall', id: block.id, name: block.name, arguments: argumentsObject(block.arguments),
-        }]
+        case 'image': {
+          if (role !== 'user' && role !== 'tool') throw new LlmError('Images require a user or tool message.', 'INVALID_REQUEST')
+          const ref = block.attachment
+          if (block.offloaded === true) blocks.push({ type: 'text', text: offloadedImageText(ref) })
+          else if (!model.input.includes('image')) blocks.push({ type: 'text', text: textOnlyImageText(ref) })
+          else blocks.push(await readImage(ref))
+          break
+        }
+        case 'tool-call':
+          blocks.push({ type: 'toolCall', id: block.id, name: block.name, arguments: argumentsObject(block.arguments) })
+          break
         case 'reasoning': {
-          const item = sameGrant && replay.blocks?.[index]
-          const signature = encryptedReasoning(item)
-          return signature ? [{ type: 'thinking', thinking: '', thinkingSignature: JSON.stringify(signature) }] : []
+          const signature = encryptedReasoning(sameGrant && replay.blocks?.[index])
+          if (signature) blocks.push({ type: 'thinking', thinking: '', thinkingSignature: JSON.stringify(signature) })
+          break
         }
         case 'tool-addition':
-        case 'tool-removal': return []
-        default: throw new LlmError('This SIWC adapter accepts text, not attachments.', 'INVALID_REQUEST')
+        case 'tool-removal': break
+        default: throw new LlmError('Unsupported SIWC message content.', 'INVALID_REQUEST')
       }
-    })
-    if (role === 'assistant') {
-      return { role, content: blocks, provider: source?.provider, model: source?.model, api: API, stopReason: 'stop' }
     }
-    if (role === 'tool') return { role: 'toolResult', content: blocks, toolCallId, isError }
-    return { role: role === 'developer' ? 'system' : role, content: blocks }
-  })
+    if (role === 'assistant') {
+      transcript.push({ role, content: blocks, provider: source?.provider, model: source?.model, api: API, stopReason: 'stop' })
+    } else if (role === 'tool') {
+      transcript.push({ role: 'toolResult', content: blocks, toolCallId, isError })
+    } else {
+      transcript.push({ role: role === 'developer' ? 'system' : role, content: blocks })
+    }
+  }
+  return transcript
 }
 
-function responsesBody(model, options, scope) {
-  const input = convertResponsesMessages(model, { messages: piMessages(options.messages, model, scope) }, new Set([PROVIDER]), {
+async function responsesBody(model, options, scope, readImage) {
+  const messages = await piMessages(options.messages, model, scope, readImage)
+  const input = convertResponsesMessages(model, { messages }, new Set([PROVIDER]), {
     supportsMidConvoSystemMessages: true,
   }).map((item) => {
     // Developer instructions only; no server-stored output item references.
@@ -86,12 +104,17 @@ function responsesBody(model, options, scope) {
     }
     return item
   })
+  if (options.system) {
+    input.unshift({ type: 'message', role: 'developer', content: [{ type: 'input_text', text: options.system }] })
+  }
   if (options.tools?.length) {
-    input.unshift({ type: 'additional_tools', role: 'developer', tools: convertResponsesTools(options.tools) })
+    // Keep the initial developer messages cacheable without moving tools past conversation turns.
+    let toolIndex = 0
+    while (input[toolIndex]?.role === 'developer') toolIndex++
+    input.splice(toolIndex, 0, { type: 'additional_tools', role: 'developer', tools: convertResponsesTools(options.tools) })
   }
   return {
     model: model.id, input, store: false, stream: true,
-    ...(options.system ? { instructions: options.system } : {}),
     ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
   }
 }
@@ -124,6 +147,11 @@ function responseReplay(content, scope) {
   if (blocks.some(Boolean)) return { response: { version: 1, scope }, blocks }
 }
 
+function inputModalities(value) {
+  if (!Array.isArray(value)) return ['text']
+  return [...new Set(value.filter((item) => item === 'text' || item === 'image'))]
+}
+
 function reasoningProfile(row) {
   if (!Array.isArray(row.supported_reasoning_levels)) return undefined
   const efforts = new Map()
@@ -154,7 +182,36 @@ function responseError(response, payload, fallback, { code, status } = {}) {
   )
 }
 
-function readEvent(response, sse) {
+// Error receipts may contain fewer counters than a successful TokenUsage.
+function reportedUsage(usage) {
+  if (!usage || typeof usage !== 'object') return undefined
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  const input = count(usage.input_tokens)
+  const output = count(usage.output_tokens)
+  const read = count(usage.input_tokens_details?.cached_tokens)
+  const write = count(usage.input_tokens_details?.cache_write_tokens)
+  const reasoning = count(usage.output_tokens_details?.reasoning_tokens)
+  const total = count(usage.total_tokens)
+  const result = {}
+  const cached = (read ?? 0) + (write ?? 0)
+  const details = usage.input_tokens_details
+  const validSplit = details == null || typeof details === 'object' && !Array.isArray(details)
+    && (!Object.hasOwn(details, 'cached_tokens') || read !== undefined)
+    && (!Object.hasOwn(details, 'cache_write_tokens') || write !== undefined)
+  if (input === undefined || cached <= input) {
+    if (input !== undefined && validSplit) result.inputTokens = input - cached
+    if (read !== undefined) result.cacheReadTokens = read
+    if (write !== undefined) result.cacheWriteTokens = write
+  }
+  if (output !== undefined) result.outputTokens = output
+  if (reasoning !== undefined && (output === undefined || reasoning <= output)) result.reasoningTokens = reasoning
+  const minimum = Math.max(input ?? 0, cached) + Math.max(output ?? 0, reasoning ?? 0)
+  if (total !== undefined && total >= minimum
+      && (input === undefined || output === undefined || total === input + output)) result.totalTokens = total
+  return Object.keys(result).length ? result : undefined
+}
+
+function readEvent(response, sse, observeUsage) {
   let event
   try {
     event = JSON.parse(sse.data)
@@ -167,7 +224,12 @@ function readEvent(response, sse) {
   }
   if (type === 'response.incomplete' || type === 'response.cancelled') {
     const reason = identifier(event?.response?.incomplete_details?.reason)
-    throw new LlmError(reason ? 'OpenAI response incomplete: ' + reason : 'OpenAI response did not complete.', 'SIWC_INCOMPLETE')
+    const error = new LlmError(reason ? 'OpenAI response incomplete: ' + reason : 'OpenAI response did not complete.', 'SIWC_INCOMPLETE')
+    if (type === 'response.incomplete' && event.response?.status === 'incomplete') {
+      const usage = observeUsage(event.response)
+      if (usage) error[Symbol.for('dsh-go.reportedResponseUsage')] = usage
+    }
+    throw error
   }
   if ((type === 'response.output_item.added' || type === 'response.output_item.done') && !ITEM_TYPES.has(event?.item?.type)) {
     throw new LlmError('Unsupported OpenAI Responses output item.', 'MALFORMED_RESPONSE')
@@ -182,17 +244,26 @@ function readEvent(response, sse) {
   return { ...event, type }
 }
 
-async function* responsesEvents(response, requestSignal) {
+async function* responseFrames(response, control, disconnect) {
+  try {
+    yield* _iterSSEMessages(response, control)
+  } catch (error) {
+    if (control.signal.aborted) throw error
+    throw disconnect('OpenAI request could not be completed.', 'TRANSPORT')
+  }
+}
+
+async function* responsesEvents(response, requestSignal, observeUsage, disconnect) {
   const reader = new AbortController()
   const signal = AbortSignal.any([requestSignal, reader.signal])
-  for await (const sse of _iterSSEMessages(response, { signal, abort: () => reader.abort() })) {
+  for await (const sse of responseFrames(response, { signal, abort: () => reader.abort() }, disconnect)) {
     if (sse.data === '[DONE]') {
       reader.abort()
       break
     }
     let event
     try {
-      event = readEvent(response, sse)
+      event = readEvent(response, sse, observeUsage)
     } catch (error) {
       reader.abort()
       throw error
@@ -204,7 +275,7 @@ async function* responsesEvents(response, requestSignal) {
     if (completed) return
   }
   requestSignal.throwIfAborted()
-  throw new LlmError('OpenAI Responses stream ended without response.completed.', 'STREAM_CLOSED')
+  throw disconnect('OpenAI Responses stream ended without response.completed.', 'STREAM_CLOSED')
 }
 
 async function* decodeResponse(response, request, model) {
@@ -216,8 +287,28 @@ async function* decodeResponse(response, request, model) {
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     },
   }
-  let failure
-  const decoded = processResponsesStream(responsesEvents(response, request.signal), output, events, model)
+  let failure, observedUsage, completedUsage, emptyResponseCompleted = false
+  const cumulative = cumulativeOpenAIUsage()
+  const observeUsage = (snapshot, includeUsage = true) => reportedUsage(cumulative(snapshot?.id, includeUsage ? snapshot?.usage : undefined))
+  const disconnect = (message, code) => {
+    const error = new LlmError(message, code)
+    if (observedUsage) error[Symbol.for('dsh-go.reportedResponseUsage')] = observedUsage
+    return error
+  }
+  const decoded = processResponsesStream(responsesEvents(response, request.signal, observeUsage, disconnect), output, events, model, {
+    onProviderStreamEvent(event) {
+      if (event.type === 'response.created' || event.type === 'response.in_progress' || event.type === 'response.queued') {
+        // A new response can be identified before it has published any usage.
+        const inProgress = event.type !== 'response.queued' && event.response?.status === 'in_progress'
+        observedUsage = observeUsage(event.response, inProgress)
+      }
+      if (event.type === 'response.completed') {
+        completedUsage = observeUsage(event.response)
+        // A terminal frame may list output items that the stream decoder never saw.
+        emptyResponseCompleted = Array.isArray(event.response.output) && event.response.output.length === 0
+      }
+    },
+  })
     .catch((error) => { failure = error })
     .finally(() => events.end(output))
   const tools = []
@@ -249,7 +340,12 @@ async function* decodeResponse(response, request, model) {
   await decoded
   request.signal.throwIfAborted()
   if (failure) throw failure
-  if (!output.content.length) throw new LlmError('OpenAI completed without any output.', EMPTY_RESPONSE_CODE)
+  if (!output.content.length) {
+    const error = new LlmError('OpenAI completed without any output.', EMPTY_RESPONSE_CODE)
+    if (emptyResponseCompleted) error[Symbol.for('dsh-go.emptyResponseCompleted')] = true
+    if (completedUsage) error[Symbol.for('dsh-go.reportedResponseUsage')] = completedUsage
+    throw error
+  }
   // An item-level done event is not enough to dispatch a local tool.
   for (const tool of tools) {
     request.signal.throwIfAborted()
@@ -268,13 +364,13 @@ async function* decodeResponse(response, request, model) {
   yield { type: 'finish', reason: { kind: tools.length ? 'tool-calls' : 'stop' }, ...(replayState ? { replayState } : {}) }
 }
 
-export function registerSiwcProvider({ llm, oauth, fetch = globalThis.fetch }) {
+export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefined, fetch = globalThis.fetch }) {
   let account = new AbortController()
   let catalog = new AbortController()
   let catalogModels
   let disposed = false
 
-  async function request(path, signal, body) {
+  async function readAccessToken(signal) {
     signal.throwIfAborted()
     let token
     try {
@@ -290,27 +386,46 @@ export function registerSiwcProvider({ llm, oauth, fetch = globalThis.fetch }) {
     if (typeof token !== 'string' || !token || /\s/.test(token) || token.startsWith('sk-')) {
       throw new LlmError('Sign in with ChatGPT to use this provider.', 'SIWC_SIGN_IN_REQUIRED')
     }
-    const scope = body ? oauth.replayScope(token) : undefined
-    const response = await fetch(BASE_URL + path, {
-      method: body ? 'POST' : 'GET', signal, redirect: 'error',
-      headers: {
-        ...attributionHeaders(),
-        Authorization: 'Bearer ' + token,
-        Accept: body ? 'text/event-stream' : 'application/json',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body(scope)) } : {}),
-    })
-    if (!response.ok) {
-      if (response.status === 401) oauth.rejectAccess(token)
-      const payload = await response.json().catch(() => null)
+    return token
+  }
+
+  async function request(path, signal, body) {
+    let token = await readAccessToken(signal)
+    const scope = oauth.replayScope(token)
+    const payload = body ? JSON.stringify(await body(scope)) : undefined
+    for (let retried = false; ; retried = true) {
       signal.throwIfAborted()
-      if (response.status !== 401 && payload?.error?.code === 'subscription_sharing_invalid_user') oauth.rejectAccess(token)
-      throw responseError(response, payload?.error, 'OpenAI HTTP ' + response.status, {
+      const response = await fetch(BASE_URL + path, {
+        method: body ? 'POST' : 'GET', signal, redirect: 'error',
+        headers: {
+          ...attributionHeaders(),
+          Authorization: 'Bearer ' + token,
+          Accept: body ? 'text/event-stream' : 'application/json',
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body ? { body: payload } : {}),
+      })
+      if (response.ok) return { response, token, scope }
+
+      const unauthorized = response.status === 401
+      if (unauthorized) oauth.rejectAccess(token)
+      const upstream = (await response.json().catch(() => null))?.error
+      signal.throwIfAborted()
+      const invalidUser = upstream?.code === 'subscription_sharing_invalid_user'
+      if (!unauthorized && invalidUser) oauth.rejectAccess(token)
+      // Retry only at HTTP admission, never after starting a stream. For a
+      // chat POST, require an explicit token rejection and the same grant scope.
+      if (!retried && scope && unauthorized && !invalidUser && (!body || upstream?.code === 'invalid_token')) {
+        const next = await readAccessToken(signal)
+        if (next !== token && oauth.replayScope(next) === scope) {
+          token = next
+          continue
+        }
+      }
+      throw responseError(response, upstream, 'OpenAI HTTP ' + response.status, {
         code: 'SIWC_HTTP_ERROR', status: response.status,
       })
     }
-    return { response, token, scope }
   }
 
   class SiwcAdapter extends LlmAdapter {
@@ -344,7 +459,7 @@ export function registerSiwcProvider({ llm, oauth, fetch = globalThis.fetch }) {
           const reasoning = reasoningProfile(row)
           const contextWindow = row.context_window
           listed.set(id, {
-            provider: PROVIDER, id, name, inputModalities: ['text'],
+            provider: PROVIDER, id, name, inputModalities: inputModalities(row.input_modalities),
             ...(reasoning ? { reasoning } : {}),
             ...(Number.isSafeInteger(contextWindow) && contextWindow > 0 ? { context: { contextWindow } } : {}),
           })
@@ -375,16 +490,43 @@ export function registerSiwcProvider({ llm, oauth, fetch = globalThis.fetch }) {
       return catalogModels?.get(id) ?? { provider, id, name: id, inputModalities: ['text'] }
     }
 
-    async *stream(options) {
+    async prepareCall(provider, id, signal) {
+      const accountSignal = account.signal
+      const model = await this.resolveModel(provider, id, signal)
+      // DSH projects history with these same capabilities before dispatch.
+      const input = [...model.inputModalities]
+      return { model, stream: (options) => this.#stream(options, input, accountSignal) }
+    }
+
+    stream(options) {
+      const input = catalogModels?.get(options.model)?.inputModalities ?? ['text']
+      return this.#stream(options, input, account.signal)
+    }
+
+    async *#stream(options, input, accountSignal) {
       const transport = new AbortController()
-      const signal = AbortSignal.any([account.signal, transport.signal, ...(options.signal ? [options.signal] : [])])
+      const signal = AbortSignal.any([accountSignal, transport.signal, ...(options.signal ? [options.signal] : [])])
       // Only the fields used by pi-ai's conversion and decoding, not model limits or prices.
-      const model = { id: options.model, provider: PROVIDER, api: API, input: ['text'],
+      const model = { id: options.model, provider: PROVIDER, api: API, input,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
+      const images = new Map()
+      const readImage = async (ref) => {
+        if (images.has(ref.attachmentId)) return images.get(ref.attachmentId)
+        signal.throwIfAborted()
+        try {
+          const target = this.imageRequestTarget(PROVIDER, model.id, ref)
+          const version = await getAttachments()?.readImageRequest(ref, target, signal)
+          const image = { type: 'image', data: Buffer.from(version.data).toString('base64'), mimeType: version.mediaType }
+          images.set(ref.attachmentId, image)
+          return image
+        } catch {
+          throw new LlmError('Unable to read the normalized image for OpenAI.', 'SIWC_IMAGE_UNAVAILABLE')
+        }
+      }
       let accessToken
       try {
         signal.throwIfAborted()
-        const { response, token, scope } = await request('/responses', signal, (scope) => responsesBody(model, options, scope))
+        const { response, token, scope } = await request('/responses', signal, (scope) => responsesBody(model, options, scope, readImage))
         accessToken = token
         const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
         // The direct subscription route can omit this header on otherwise valid SSE.

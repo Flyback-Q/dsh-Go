@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/capsule_chip.dart';
 import '../../common/expand_reveal.dart';
@@ -64,7 +65,12 @@ class StudioGroup extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 foregroundColor: theme.colorScheme.onSurfaceVariant,
               ),
-              icon: Icon(open ? AppIcons.collapse : AppIcons.expand, size: 14),
+              icon: AnimatedRotation(
+                turns: open ? 0.5 : 0,
+                duration: AppMotion.of(context, AppMotion.collapse),
+                curve: AppMotion.collapseCurve,
+                child: const Icon(AppIcons.expand, size: 14),
+              ),
               label: Text(open ? studioText('收起', 'Show less') : studioText('更多选项', 'More options')),
             ),
           ),
@@ -245,7 +251,11 @@ class StudioSwitch extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
-          Switch.adaptive(value: value, onChanged: onChanged, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+          Switch.adaptive(
+            value: value,
+            onChanged: feelToggle(onChanged),
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
         ],
       ),
     ),

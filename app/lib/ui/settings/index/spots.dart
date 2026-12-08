@@ -972,6 +972,35 @@ abstract final class Spots {
     title: (l) => l.hubChatSuggestions,
     keywords: (l) => l.searchKwChatSuggestions,
   );
+  static final feelHaptics = SettingSpot(
+    'feel-haptics',
+    page: SettingsPageId.interface,
+    title: (l) => l.feelHaptics,
+    keywords: (l) => l.searchKwFeelHaptics,
+  );
+  static final feelStreamHaptics = SettingSpot(
+    'feel-stream-haptics',
+    page: SettingsPageId.interface,
+    title: (l) => l.feelStreamHaptics,
+    keywords: (l) => l.searchKwFeelHaptics,
+  );
+  // HarmonyOS has no player for them yet (lib/feel/feel.dart).
+  static final feelSounds = SettingSpot(
+    'feel-sounds',
+    page: SettingsPageId.interface,
+    title: (l) => l.feelSounds,
+    keywords: (l) => l.searchKwFeelSounds,
+    androidOnly: true,
+    iosToo: true,
+  );
+  static final feelLaunchSound = SettingSpot(
+    'feel-launch-sound',
+    page: SettingsPageId.interface,
+    title: (l) => l.feelLaunchSound,
+    keywords: (l) => l.searchKwFeelLaunchSound,
+    androidOnly: true,
+    iosToo: true,
+  );
   static final quickPanel = SettingSpot(
     'quick-panel',
     page: SettingsPageId.interface,
@@ -1054,6 +1083,34 @@ abstract final class Spots {
     page: SettingsPageId.performance,
     title: (l) => l.performanceFluid,
     keywords: (l) => l.searchKwFluidMotion,
+    condition: SpotCondition.animationsOn,
+  );
+  static final progressiveBlur = SettingSpot(
+    'progressive-blur',
+    page: SettingsPageId.performance,
+    title: (l) => l.performanceProgressiveBlur,
+    keywords: (l) => l.searchKwMotionDetails,
+    condition: SpotCondition.animationsOn,
+  );
+  static final textShimmer = SettingSpot(
+    'text-shimmer',
+    page: SettingsPageId.performance,
+    title: (l) => l.performanceTextShimmer,
+    keywords: (l) => l.searchKwMotionDetails,
+    condition: SpotCondition.animationsOn,
+  );
+  static final textScramble = SettingSpot(
+    'text-scramble',
+    page: SettingsPageId.performance,
+    title: (l) => l.performanceTextScramble,
+    keywords: (l) => l.searchKwMotionDetails,
+    condition: SpotCondition.animationsOn,
+  );
+  static final dynamicToolbar = SettingSpot(
+    'dynamic-toolbar',
+    page: SettingsPageId.performance,
+    title: (l) => l.performanceDynamicToolbar,
+    keywords: (l) => l.searchKwMotionDetails,
     condition: SpotCondition.animationsOn,
   );
 
@@ -1295,6 +1352,10 @@ final _rows = <SettingSpot>[
   Spots.uiMode,
   Spots.hardwareEnterSends,
   Spots.chatSuggestions,
+  Spots.feelHaptics,
+  Spots.feelStreamHaptics,
+  Spots.feelSounds,
+  Spots.feelLaunchSound,
   Spots.quickPanel,
   Spots.tableTint,
   Spots.webApp,
@@ -1307,6 +1368,10 @@ final _rows = <SettingSpot>[
   Spots.blur,
   Spots.animations,
   Spots.fluidMotion,
+  Spots.progressiveBlur,
+  Spots.textShimmer,
+  Spots.textScramble,
+  Spots.dynamicToolbar,
   Spots.notifyEnabled,
   Spots.notifyDone,
   Spots.notifyFailed,

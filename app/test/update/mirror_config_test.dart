@@ -1,6 +1,6 @@
-// Update sources without a beta channel token: our copy of the release files
-// on dl.dshtui.com first, then GitHub and its accelerators, the GitHub API
-// last; never go.dshtui.com. The copy can be moved or dropped at build time
+// Update sources without a beta channel token: compare our release feed and
+// GitHub, with accelerators as a last resort. Never use go.chimneys.ai here.
+// The copy can be moved or dropped at build time
 // (DSH_UPDATE_MIRROR).
 
 import 'dart:convert';
@@ -16,8 +16,8 @@ const _api = 'https://api.github.com/repos/ccch1mneyyy/dsh-go/releases/latest';
 const _apk = 'dsh-go-0.9.0-arm64.apk';
 const _githubApk = 'https://github.com/ccch1mneyyy/dsh-go/releases/download/v0.9.0/$_apk';
 const _manifest = 'https://github.com/ccch1mneyyy/dsh-go/releases/latest/download/update.json';
-const _dlFeed = 'https://dl.dshtui.com/update.json';
-const _dlApk = 'https://dl.dshtui.com/download/0.9.0/$_apk';
+const _dlFeed = 'https://dl.chimneys.ai/update.json';
+const _dlApk = 'https://dl.chimneys.ai/download/0.9.0/$_apk';
 const _mirror = 'https://dl.example.com';
 const _mirrorFeed = '$_mirror/update.json';
 const _mirrorApk = '$_mirror/download/0.9.0/$_apk';
@@ -26,13 +26,13 @@ void main() {
   group('defaults', () {
     final sources = buildUpdateSources();
 
-    test('dl.dshtui.com, then GitHub and the accelerators, the API last; nothing on go.dshtui.com', () {
+    test('dl.chimneys.ai and GitHub first; nothing on go.chimneys.ai', () {
       expect(sources.channel, isNull);
       expect(sources.feed.toString(), _dlFeed);
       expect(sources.mirrors.map((m) => m.id), ['dshgo', 'github', 'ghfast', 'gh-proxy']);
       final endpoints = sources.metadataEndpoints();
-      expect(endpoints.map((e) => e.id), ['feed', 'manifest:github', 'manifest:ghfast', 'manifest:gh-proxy', 'api']);
-      expect(endpoints.map((e) => e.url.toString()).take(3), [_dlFeed, _manifest, 'https://ghfast.top/$_manifest']);
+      expect(endpoints.map((e) => e.id), ['feed', 'manifest:github', 'api', 'manifest:ghfast', 'manifest:gh-proxy']);
+      expect(endpoints.map((e) => e.url.toString()).take(3), [_dlFeed, _manifest, _api]);
       expect(endpoints.every((e) => e.headers.isEmpty), isTrue);
       final urls = sources.downloadUrls([Uri.parse(_githubApk)]);
       expect(urls.map((u) => u.url.toString()), [
@@ -41,9 +41,9 @@ void main() {
         'https://ghfast.top/$_githubApk',
         'https://gh-proxy.com/$_githubApk',
       ]);
-      expect(urls.first.label, 'dl.dshtui.com');
+      expect(urls.first.label, 'dl.chimneys.ai');
       expect(urls.every((u) => u.headers.isEmpty), isTrue);
-      expect([for (final e in endpoints) e.url.host], isNot(contains('go.dshtui.com')));
+      expect([for (final e in endpoints) e.url.host], isNot(contains('go.chimneys.ai')));
     });
 
     test('the shipped configuration (no token in tests) is the same', () {
@@ -54,19 +54,19 @@ void main() {
       expect(shipped.mirrors.map((m) => m.id), sources.mirrors.map((m) => m.id));
     });
 
-    test('the API is not moved ahead by having answered last time; the others are', () {
+    test('preference cannot move an accelerator ahead of official sources', () {
       expect(sources.metadataEndpoints(preferred: 'api').map((e) => e.id).first, 'feed');
-      expect(sources.metadataEndpoints(preferred: 'api').last.id, 'api');
+      expect(sources.metadataEndpoints(preferred: 'api')[2].id, 'api');
       expect(sources.metadataEndpoints(preferred: 'manifest:gh-proxy').map((e) => e.id), [
-        'manifest:gh-proxy',
         'feed',
         'manifest:github',
-        'manifest:ghfast',
         'api',
+        'manifest:gh-proxy',
+        'manifest:ghfast',
       ]);
     });
 
-    test('our update.json answers: its APK URL, nothing else asked', () async {
+    test('our update.json and GitHub agree: prefer our APK URL', () async {
       final manifest = jsonEncode({
         'schema': 1,
         'version': '0.9.0+10251518',
@@ -75,16 +75,16 @@ void main() {
           'arm64': {'name': _apk, 'size': 185254217, 'sha256': '1c' * 32, 'url': _dlApk},
         },
       });
-      final http = FakeHttp({_dlFeed: (_, _) => textResponse(manifest)});
+      final http = FakeHttp({_dlFeed: (_, _) => textResponse(manifest), _manifest: (_, _) => textResponse(manifest)});
       final result = await UpdateChecker(http: http, sources: sources).check(preferred: 'api');
-      expect(http.urls, [_dlFeed]);
+      expect(http.urls, [_dlFeed, _manifest]);
       final found = result as CheckFound;
       expect(found.endpoint.id, 'feed');
       final urls = sources.downloadUrls([found.release.apks[ApkFlavor.arm64]!.url, Uri.parse(_githubApk)]);
       expect(urls.map((u) => u.url.toString()).take(2), [_dlApk, _githubApk]);
     });
 
-    test('ours is down: GitHub\'s update.json, then each accelerator, then the API', () async {
+    test('ours is down: GitHub\'s update.json, then the API, then accelerators', () async {
       var http = FakeHttp({_manifest: (_, _) => textResponse(fixture('update.json'))});
       var result = await UpdateChecker(http: http, sources: sources).check();
       expect(http.urls, [_dlFeed, _manifest]);
@@ -98,11 +98,11 @@ void main() {
       });
       result = await UpdateChecker(http: http, sources: sources).check();
       expect((result as CheckFound).endpoint.id, 'manifest:gh-proxy');
-      expect(http.urls, isNot(contains(_api)));
+      expect(http.urls, [_dlFeed, _manifest, _api, 'https://ghfast.top/$_manifest', 'https://gh-proxy.com/$_manifest']);
 
       http = FakeHttp({_api: (_, _) => textResponse(fixture('github_release.json'))});
       result = await UpdateChecker(http: http, sources: sources).check();
-      expect(http.urls, [_dlFeed, _manifest, 'https://ghfast.top/$_manifest', 'https://gh-proxy.com/$_manifest', _api]);
+      expect(http.urls, [_dlFeed, _manifest, _api]);
       expect((result as CheckFound).endpoint.id, 'api');
     });
   });
@@ -144,7 +144,7 @@ void main() {
       expect(sources.downloadUrls([sums]).first.url.toString(), '$_mirror/download/0.9.0/SHA256SUMS');
     });
 
-    test('the mirror answers: its APK URL, nothing else asked', () async {
+    test('the configured feed answers when GitHub is down', () async {
       final manifest = jsonEncode({
         'schema': 1,
         'version': '0.9.0+10251518',
@@ -155,7 +155,7 @@ void main() {
       });
       final http = FakeHttp({_mirrorFeed: (_, _) => textResponse(manifest)});
       final result = await UpdateChecker(http: http, sources: sources).check();
-      expect(http.urls, [_mirrorFeed]);
+      expect(http.urls, [_mirrorFeed, _manifest, _api]);
       final found = result as CheckFound;
       expect(found.endpoint.id, 'feed');
       expect(found.release.apks[ApkFlavor.arm64]!.url.toString(), _mirrorApk);
@@ -204,15 +204,15 @@ void main() {
       expect(buildUpdateSources(mirror: _mirror, feed: '').feed, isNull);
     });
 
-    test('no copy at all: GitHub only, the API still last', () {
+    test('no copy at all: GitHub and its fallbacks', () {
       final sources = buildUpdateSources(mirror: '');
       expect(sources.feed, isNull);
       expect(sources.mirrors.map((m) => m.id), ['github', 'ghfast', 'gh-proxy']);
       expect(sources.metadataEndpoints().map((e) => e.id), [
         'manifest:github',
+        'api',
         'manifest:ghfast',
         'manifest:gh-proxy',
-        'api',
       ]);
     });
 
@@ -223,6 +223,68 @@ void main() {
         'custom0',
       ]);
       expect(buildUpdateSources(accelerators: '').mirrors.map((m) => m.id), ['dshgo', 'github']);
+    });
+  });
+
+  group('DSH Run preview track (DSH_UPDATE_CHANNEL=run)', () {
+    const runFeed = 'https://dl.chimneys.ai/run/update.json';
+    const runApk = 'https://dl.chimneys.ai/run/1.6.2-run.1/dsh-run-1.6.2-run.1-arm64.apk';
+    final sources = buildUpdateSources(updateChannel: 'run', channelToken: 'dshc_should_be_ignored');
+
+    test('asks only dl.chimneys.ai/run/update.json; never GitHub, mirrors, or beta channel', () {
+      expect(sources.channel, isNull);
+      expect(sources.feed.toString(), runFeed);
+      expect(sources.useGithubApi, isFalse);
+      expect(sources.mirrors, isEmpty);
+      final endpoints = sources.metadataEndpoints();
+      expect(endpoints.map((e) => e.id), ['feed']);
+      expect(endpoints.single.url.toString(), runFeed);
+      expect(endpoints.single.headers, isEmpty);
+    });
+
+    test('downloads only the run APK URL and drops any GitHub fallback URL', () {
+      final urls = sources.downloadUrls([Uri.parse(runApk), Uri.parse(_githubApk)]);
+      expect(urls.map((u) => u.url.toString()), [runApk]);
+      expect(urls.single.label, 'dl.chimneys.ai');
+      expect(urls.single.headers, isEmpty);
+    });
+
+    test('checker reads the run feed only and fails cleanly without falling back to GitHub', () async {
+      final manifest = jsonEncode({
+        'schema': 1,
+        'channel': 'run',
+        'version': '1.6.2-run.1+12052130',
+        'tag': 'v1.6.2-run.1',
+        'title': 'DSH Run 1.6.2-run.1',
+        'assets': {
+          'arm64': {
+            'name': 'dsh-run-1.6.2-run.1-arm64.apk',
+            'size': 220000000,
+            'sha256': '2a' * 32,
+            'url': runApk,
+          },
+        },
+      });
+      final http = FakeHttp({runFeed: (_, _) => textResponse(manifest), _manifest: (_, _) => textResponse(fixture('update.json'))});
+      final result = await UpdateChecker(http: http, sources: sources).check();
+      expect(http.urls, [runFeed]);
+      final found = result as CheckFound;
+      expect(found.endpoint.id, 'feed');
+      expect(found.release.version.toString(), '1.6.2-run.1+12052130');
+      expect(found.release.apks[ApkFlavor.arm64]!.url.toString(), runApk);
+
+      final down = FakeHttp({runFeed: (_, _) => textResponse('nope', status: 404), _manifest: (_, _) => textResponse(fixture('update.json'))});
+      final failed = await UpdateChecker(http: down, sources: sources).check();
+      expect(down.urls, [runFeed]);
+      expect((failed as CheckFailed).failure, CheckFailure.noRelease);
+    });
+
+    test('honors mirror and feed overrides', () {
+      expect(buildUpdateSources(updateChannel: 'run', mirror: '$_mirror/').feed.toString(), '$_mirror/run/update.json');
+      expect(
+        buildUpdateSources(updateChannel: 'run', feed: 'https://custom.example/run.json').feed.toString(),
+        'https://custom.example/run.json',
+      );
     });
   });
 }

@@ -22,8 +22,10 @@ import '../../state/notify_state.dart';
 import '../../state/ohos_linux_state.dart';
 import '../../state/onboarding_state.dart';
 import '../../state/settings_state.dart';
+import '../../state/ui_mode_state.dart';
 import '../../ui_config/ui_skill.dart';
 import '../../usage/usage_stats.dart';
+import '../common/usage_privacy_notice.dart';
 import '../onboarding/onboarding_flow.dart';
 import '../onboarding/setup_progress.dart';
 import '../remote/remote_screen.dart';
@@ -188,6 +190,7 @@ class _RootGateState extends ConsumerState<RootGate> {
     unawaited(_prefs.setSetupStep(SetupStep.appearance));
     _startUnpack();
     _goTo(OnboardingStep.appearance);
+    unawaited(showUsagePrivacyNotice(context, platform: ref.read(operatingSystemProvider)));
   }
 
   void _afterAppearance() {
@@ -319,6 +322,9 @@ class _RootGateState extends ConsumerState<RootGate> {
     final settings = ref.watch(settingsProvider);
     final runtime = ref.watch(localRuntimeProvider.select((s) => (status: s.status, loaded: s.loaded)));
     final prefs = ref.watch(onboardingPrefsProvider);
+    // Pre-warm the stored UI mode (native / web) alongside settings & runtime
+    // so ModeHome does not flash an extra blank AppBackdrop after _Splash.
+    final uiModeLoaded = widget.home != null || ref.watch(uiModeProvider.select((m) => m.loaded));
     // The last host comes back while the splash shows, so a phone without
     // the runtime doesn't open on 本机 for a frame before its remote host.
     ref.read(activeHostProvider);
@@ -363,18 +369,26 @@ class _RootGateState extends ConsumerState<RootGate> {
     if (runtime.status.phase == RuntimePhase.running) _publishDiagnostics();
 
     final Widget child;
-    if (!settings.loaded || !runtime.loaded || !prefs.loaded) {
-      StartupTrace.mark('waiting: settings ${settings.loaded}, engine ${runtime.loaded}, setup ${prefs.loaded}');
+    final pendingStep = _decided
+        ? _step
+        : (settings.loaded && runtime.loaded && prefs.loaded
+              ? initialOnboardingStep(
+                  status: runtime.status,
+                  hasApiKey: settings.hasApiKey,
+                  hasCustomProvider: settings.customProviderIds.isNotEmpty,
+                  prefs: prefs,
+                )
+              : null);
+    final waitingUiMode = pendingStep == null && !uiModeLoaded;
+    if (!settings.loaded || !runtime.loaded || !prefs.loaded || waitingUiMode) {
+      StartupTrace.mark(
+        'waiting: settings ${settings.loaded}, engine ${runtime.loaded}, setup ${prefs.loaded}, uiMode $uiModeLoaded',
+      );
       child = const _Splash();
     } else {
       if (!_decided) {
         _decided = true;
-        _step = initialOnboardingStep(
-          status: runtime.status,
-          hasApiKey: settings.hasApiKey,
-          hasCustomProvider: settings.customProviderIds.isNotEmpty,
-          prefs: prefs,
-        );
+        _step = pendingStep;
         _chooseRuntime = runtimeStepAsks(runtime.status);
         // The choice shows what installing costs: read it before it opens.
         if (_chooseRuntime && _step != null) ref.read(localFootprintProvider);
@@ -409,14 +423,13 @@ class _RootGateState extends ConsumerState<RootGate> {
       }
     }
     if (child is! _Splash && !_launchReady) {
-      // 启动画面: the first page is up. A warm start's launch screen goes now; a cold start of
-      // this phone's engine finishes its motion first (or goes when the engine is up).
+      // 启动画面: the first page is up. The launch screen goes once its motion has played its round.
       _launchReady = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         StartupTrace.mark('first page');
         final launch = LaunchController.active.value;
         if (launch == null) return StartupTrace.finished();
-        launch.ready(waitsForEngine: ref.read(activeHostProvider).isLocal);
+        launch.ready();
       });
     }
     return AnimatedSwitcher(

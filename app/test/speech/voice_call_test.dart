@@ -9,28 +9,51 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'speech_fakes.dart';
 
+// The native audio stream can change volume only after playback has opened.
+class _OpeningVoice extends FakeOut {
+  bool opened = false;
+
+  @override
+  void emit(SpeechOutEvent event) {
+    if (event is SpeechOutStarted) opened = true;
+    super.emit(event);
+  }
+
+  @override
+  void duck(bool on) {
+    if (opened) super.duck(on);
+  }
+}
+
 class _Rig {
   _Rig({
     FakeCloud? cloud,
+    FakeOut Function()? makeVoice,
     bool noRecognizer = false,
+    bool verbatim = false,
     CallStart start = CallStart.ok,
     bool bargeIn = true,
     Duration confirmAfter = const Duration(milliseconds: 60),
     Duration cueAfter = const Duration(milliseconds: 40),
     // 快: the timings these tests were written for.
     CallPause pause = CallPause.quick,
+    bool background = false,
+    String? title,
   }) : audio = FakeAudio(start: start),
        cloud = cloud ?? FakeCloud() {
     call = VoiceCallController(
       audio: audio,
       conversation: conversation,
+      verbatimInput: () => verbatim,
       recognizer: () async => noRecognizer ? null : (pick != null ? await pick!() : (next ?? this.cloud)),
       voice: () {
-        final out = FakeOut();
+        final out = makeVoice?.call() ?? FakeOut();
         outs.add(out);
         return out;
       },
       choices: () async => (bargeIn: bargeIn, speaker: true, spokenHint: '（语音通话）', pause: pause),
+      keepInBackground: () async => background,
+      callTitle: title,
       cutNote: (heard) => '（被打断在：$heard）',
       thinkingCue: () async => cues++,
       confirmAfter: confirmAfter,
@@ -137,8 +160,12 @@ void main() {
     expect(rig.conversation.sent.last, '那上海呢');
   });
 
-  Future<_Rig> speaking({Duration confirmAfter = const Duration(milliseconds: 60)}) async {
-    final rig = _Rig(confirmAfter: confirmAfter);
+  Future<_Rig> speaking({
+    Duration confirmAfter = const Duration(milliseconds: 60),
+    bool verbatim = false,
+    FakeOut Function()? makeVoice,
+  }) async {
+    final rig = _Rig(confirmAfter: confirmAfter, verbatim: verbatim, makeVoice: makeVoice);
     await rig.call.start();
     await rig.say();
     rig.conversation.reply('好的，我来详细说一说。');
@@ -146,6 +173,79 @@ void main() {
     rig.outs.single.heard = '好的，';
     return rig;
   }
+
+  test('an authoritative correction replaces queued speech and the call transcript', () async {
+    final rig = await speaking(verbatim: true);
+    addTearDown(rig.call.dispose);
+    final old = rig.outs.single;
+    rig.conversation.reply('改在明天。');
+    expect(old.stopped, isTrue);
+    expect(rig.outs, hasLength(2));
+    final corrected = rig.outs.last;
+    expect(corrected.added, ['改在明天。']);
+    expect(rig.call.turns.single.her, '改在明天。');
+    old.emit(const SpeechOutDone());
+    rig.conversation.reply('改在明天。九点。', done: true);
+    expect(corrected.added, ['改在明天。', '九点。']);
+    expect(corrected.finished, isTrue);
+    expect(rig.call.reply, '改在明天。九点。');
+    expect(rig.conversation.interrupts, 0);
+  });
+
+  test('an empty final correction retires the voice and clears the old turn text', () async {
+    final rig = await speaking(verbatim: true);
+    addTearDown(rig.call.dispose);
+    rig.conversation.reply('', done: true);
+    expect(rig.outs.single.stopped, isTrue);
+    expect(rig.call.phase, CallPhase.listening);
+    expect(rig.call.caption, isEmpty);
+    expect(rig.call.turns.single.her, isEmpty);
+  });
+
+  for (final stillTalking in [true, false]) {
+    test('a replacement voice uses the overlap state when playback opens: $stillTalking', () async {
+      final rig = await speaking(makeVoice: _OpeningVoice.new, confirmAfter: const Duration(seconds: 5));
+      addTearDown(rig.call.dispose);
+      rig.audio.emit(const SpeechStart(over: true));
+      final old = rig.outs.single;
+      expect(old.ducks, [true]);
+      rig.conversation.reply('改在周五。');
+      final replacement = rig.outs.last;
+      expect(old.stopped, isTrue);
+      expect(replacement.ducks, isEmpty);
+      if (!stillTalking) {
+        rig.audio.emit(Utterance(_Rig.second, const Duration(milliseconds: 100)));
+        await pumpEventQueue();
+      }
+      replacement.emit(const SpeechOutStarted());
+      expect(replacement.ducks, stillTalking ? [true] : isEmpty);
+      rig.call.hangUp();
+      old.emit(const SpeechOutStarted());
+      replacement.emit(const SpeechOutStarted());
+      rig.conversation.reply('挂断后迟到的文字。');
+      expect(rig.call.phase, CallPhase.ended);
+      expect(rig.outs, hasLength(2));
+      expect(replacement.ducks, stillTalking ? [true] : isEmpty);
+    });
+  }
+
+  test('a replacement that cannot duck yields to an ongoing interruption', () async {
+    var number = 0;
+    final rig = await speaking(
+      makeVoice: () => _OpeningVoice()..canDuck = number++ == 0,
+      confirmAfter: const Duration(seconds: 5),
+    );
+    addTearDown(rig.call.dispose);
+    rig.audio.emit(const SpeechStart(over: true));
+    rig.conversation.reply('新声音刚开始。');
+    final replacement = rig.outs.last;
+    replacement.emit(const SpeechOutStarted());
+    expect(replacement.stopped, isTrue);
+    expect(rig.call.phase, CallPhase.hearing);
+    expect(rig.conversation.interrupts, 1);
+    rig.conversation.reply('同一轮迟到的话。');
+    expect(rig.outs, hasLength(2));
+  });
 
   Future<void> over(_Rig rig, String said) async {
     rig.cloud.text = said;
@@ -175,6 +275,15 @@ void main() {
     expect(rig.outs.single.stopped, isTrue);
     expect(rig.conversation.interrupts, 1);
     expect(rig.conversation.sent.last, '（被打断在：好的，）\n换个话题吧');
+  });
+
+  test('verbatim companion call keeps app hint and cut-off assistant words out of the human prompt', () async {
+    final rig = await speaking(verbatim: true);
+    expect(rig.conversation.sent.single, '今天天气怎么样');
+    await over(rig, '换个话题吧');
+    expect(rig.conversation.interrupts, 1);
+    expect(rig.conversation.sent, ['今天天气怎么样', '换个话题吧']);
+    rig.call.dispose();
   });
 
   test('the turns: what was said and her reply, cut where she stopped', () async {
@@ -493,6 +602,82 @@ void main() {
     await rig.say();
     rig.conversation.reply('好的。');
     expect(rig.outs, hasLength(1));
+    rig.call.hangUp();
+  });
+
+  test('background call keeps listening and speaking when app is backgrounded', () async {
+    final rig = _Rig(background: true, title: '周末讨论');
+    await rig.call.start();
+    expect(rig.call.backgroundActive, isTrue);
+    expect(rig.audio.calls, contains('callStart:background=true'));
+    expect(rig.audio.calls, contains('callStart:title=周末讨论'));
+
+    rig.call.backgrounded();
+    expect(rig.call.phase, CallPhase.listening);
+    await rig.say();
+    expect(rig.conversation.sent.single, endsWith('今天天气怎么样'));
+    rig.conversation.reply('晴天。', done: true);
+    rig.outs.single
+      ..emit(const SpeechOutStarted())
+      ..emit(const SpeechOutDone());
+    expect(rig.call.phase, CallPhase.listening);
+
+    // Notification controls sync mute and hang-up without loops.
+    rig.audio.emit(const CallActionEvent('mute', muted: true));
+    expect(rig.call.muted, isTrue);
+    rig.audio.emit(const CallActionEvent('hangUp'));
+    expect(rig.call.phase, CallPhase.ended);
+    expect(rig.call.ended, CallEnd.hungUp);
+  });
+
+  test('background call ends cleanly if native revokes background keepalive or option is off', () async {
+    final off = _Rig(background: false);
+    await off.call.start();
+    off.call.backgrounded();
+    expect(off.call.phase, CallPhase.ended);
+    expect(off.call.ended, CallEnd.background);
+
+    final revoked = _Rig(background: true);
+    await revoked.call.start();
+    revoked.call.backgrounded();
+    expect(revoked.call.phase, CallPhase.listening);
+    revoked.audio.emit(const CallBackgroundEvent(active: false));
+    expect(revoked.call.phase, CallPhase.ended);
+    expect(revoked.call.ended, CallEnd.background);
+
+    final turnedOff = _Rig(background: true);
+    await turnedOff.call.start();
+    await turnedOff.call.setBackground(false);
+    expect(turnedOff.audio.calls, contains('callBackground:false'));
+    expect(turnedOff.call.backgroundActive, isFalse);
+    turnedOff.call.backgrounded();
+    expect(turnedOff.call.ended, CallEnd.background);
+  });
+
+  test('native background callError maps to CallEnd.background', () async {
+    final rig = _Rig(background: true);
+    await rig.call.start();
+    rig.audio.emit(const CallError('background'));
+    expect(rig.call.phase, CallPhase.ended);
+    expect(rig.call.ended, CallEnd.background);
+  });
+
+  test('turning off background while start waits for speaker still drops native keepalive', () async {
+    final gate = Completer<void>();
+    final rig = _Rig(background: true);
+    rig.audio.speakerWait = gate.future;
+    final starting = rig.call.start();
+    await pumpEventQueue();
+    expect(rig.call.phase, CallPhase.starting);
+    expect(rig.audio.calls, contains('speaker:true'));
+
+    await rig.call.setBackground(false);
+    gate.complete();
+    await starting;
+    await pumpEventQueue();
+    expect(rig.call.phase, CallPhase.listening);
+    expect(rig.audio.calls, contains('callBackground:false'));
+    expect(rig.call.backgroundActive, isFalse);
     rig.call.hangUp();
   });
 }

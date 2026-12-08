@@ -22,8 +22,8 @@ import 'theme_role_tag.dart';
 /// 禁配:气泡底上只用主文字 / 次级文字;三级文字(4.32)与主色(4.22)
 /// 不过 AA。
 ///
-/// 长按气泡里的字就地选字([MessageSelection]);选区上的「更多」打开菜单:复制 /
-/// 选择文字 / 引用 / 编辑后重发([onEdit])。
+/// 长按气泡里的字就地选字([MessageSelection])，可直接「编辑后重发」([onEdit])；
+/// 选区上的「更多」打开完整菜单。
 ///
 /// 以引用块开头的消息(引用追问),引文画在气泡顶部([BubbleQuote]),
 /// 下面是正文;复制、选择文字、编辑拿到的仍是发出去的原文。
@@ -56,8 +56,8 @@ class UserBubble extends StatelessWidget {
   /// Small text actions after the pending label ("改为插话", "撤回").
   final List<(String, VoidCallback)> pendingActions;
 
-  /// "编辑后重发" in the long-press menu; null leaves it out (optimistic
-  /// bubbles: they have "撤回" instead).
+  /// "编辑后重发" in the selection toolbar and the full menu. Optimistic
+  /// bubbles leave it out; they have "撤回" instead.
   final VoidCallback? onEdit;
 
   /// "引用" in the long-press menu (and in 选择文字); null leaves it out.
@@ -106,6 +106,7 @@ class UserBubble extends StatelessWidget {
     final textColor = switch (bubbleVariant) {
       ThemeUserBubbleStyle.accent => scheme.onPrimaryContainer,
       ThemeUserBubbleStyle.minimal => scheme.onSurface,
+      ThemeUserBubbleStyle.gradient => scheme.onPrimary,
       _ => surfaces.onUserBubble,
     };
     final style = AppType.chatBody(context, color: textColor);
@@ -125,7 +126,10 @@ class UserBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // The quote is display too: credentials in it stay masked.
-          BubbleQuote(maskSecrets(quote, mark: '•')),
+          BubbleQuote(
+            maskSecrets(quote, mark: '•'),
+            color: bubbleVariant == ThemeUserBubbleStyle.gradient ? textColor : null,
+          ),
           if (body.isNotEmpty) ...[const SizedBox(height: 6), content],
         ],
       );
@@ -136,10 +140,7 @@ class UserBubble extends StatelessWidget {
     final Decoration bubbleDecoration = themeStyle.pack == null
         ? ShapeDecoration(color: surfaces.userBubble, shape: AppShape.bubble)
         : switch (bubbleVariant) {
-            ThemeUserBubbleStyle.soft => ShapeDecoration(
-              color: surfaces.userBubble,
-              shape: themeStyle.bubbleShape(),
-            ),
+            ThemeUserBubbleStyle.soft => ShapeDecoration(color: surfaces.userBubble, shape: themeStyle.bubbleShape()),
             ThemeUserBubbleStyle.outlined => ShapeDecoration(
               color: surfaces.userBubble.withValues(alpha: 0.72),
               shape: themeStyle.bubbleShape(
@@ -152,9 +153,18 @@ class UserBubble extends StatelessWidget {
               shape: themeStyle.bubbleShape(),
             ),
             ThemeUserBubbleStyle.minimal => BoxDecoration(
-              border: Border(
-                right: BorderSide(color: themeStyle.rule ?? scheme.primary, width: 2.5),
+              border: Border(right: BorderSide(color: themeStyle.rule ?? scheme.primary, width: 2.5)),
+            ),
+            ThemeUserBubbleStyle.gradient => ShapeDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  scheme.primary,
+                  Oklch.fromColor(scheme.primary).copyWith(h: (Oklch.fromColor(scheme.primary).h + 24) % 360).toColor(),
+                ],
               ),
+              shape: themeStyle.bubbleShape(),
             ),
           };
     final bubble = Semantics(
@@ -167,7 +177,13 @@ class UserBubble extends StatelessWidget {
           padding: themeStyle.pack == null
               ? const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
               : EdgeInsets.symmetric(horizontal: themeStyle.shapes.bubblePadH, vertical: themeStyle.shapes.bubblePadV),
-          child: MessageSelection(text: _shown, onQuote: onQuote, onMore: () => _menu(context), child: content),
+          child: MessageSelection(
+            text: _shown,
+            onQuote: onQuote,
+            onEdit: onEdit,
+            onMore: () => _menu(context),
+            child: content,
+          ),
         ),
       ),
     );
@@ -176,7 +192,7 @@ class UserBubble extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final maxWidth = constraints.maxWidth * 0.82;
+        final maxWidth = constraints.maxWidth * (themeStyle.pack == null ? 0.82 : themeStyle.shapes.bubbleMaxWidth);
         // Explicit nodes: the bubble's long-press node must not pull the
         // attachments' labels into one merged node.
         return Semantics(

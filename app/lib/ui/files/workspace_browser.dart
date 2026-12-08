@@ -9,9 +9,9 @@ import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/artifact_files.dart';
 import '../../state/artifacts.dart';
@@ -38,7 +38,12 @@ String fileTimeLabel(DateTime at, DateTime now) {
   final local = at.toLocal();
   String two(int v) => v.toString().padLeft(2, '0');
   final hm = '${two(local.hour)}:${two(local.minute)}';
-  final days = DateTime(now.year, now.month, now.day).difference(DateTime(local.year, local.month, local.day)).inDays;
+  // Compare calendar dates independently of daylight-saving day lengths.
+  final days = DateTime.utc(
+    now.year,
+    now.month,
+    now.day,
+  ).difference(DateTime.utc(local.year, local.month, local.day)).inDays;
   if (days <= 0) return hm;
   if (days == 1) return appL10n.botsYesterdayTime(hm);
   if (local.year == now.year) return appL10n.monthDay(local);
@@ -128,7 +133,7 @@ class _WorkspaceBrowserState extends ConsumerState<WorkspaceBrowser> with Single
 
   void _go(String rel) {
     if (rel == _rel && !_searching) return;
-    HapticFeedback.selectionClick();
+    Feel.tick();
     final wasSearching = _searching;
     setState(() {
       _rel = rel;
@@ -287,11 +292,20 @@ class _WorkspaceBrowserState extends ConsumerState<WorkspaceBrowser> with Single
 /// A 44 tall capsule: the magnifier on the left and the clear key on the right
 /// each take a mirrored 44 slot, so the field is as tall empty as filled.
 class WorkspaceSearchField extends StatelessWidget {
-  const WorkspaceSearchField({super.key, required this.controller, required this.onChanged, required this.onClear});
+  const WorkspaceSearchField({
+    super.key,
+    required this.controller,
+    required this.onChanged,
+    required this.onClear,
+    this.hint,
+  });
 
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
+
+  /// Defaults to 搜索文件.
+  final String? hint;
 
   static const height = 44.0;
   static const slot = 44.0;
@@ -319,7 +333,7 @@ class WorkspaceSearchField extends StatelessWidget {
           isDense: true,
           filled: true,
           fillColor: dark ? Colors.white.withValues(alpha: 0.07) : scheme.onSurface.withValues(alpha: 0.05),
-          hintText: l10n.botsSearchFiles,
+          hintText: hint ?? l10n.botsSearchFiles,
           hintStyle: theme.textTheme.bodyMedium?.copyWith(color: dsh.textTertiary),
           contentPadding: EdgeInsets.zero,
           prefixIcon: Icon(AppIcons.search, size: 20, color: dsh.textTertiary),
@@ -732,7 +746,7 @@ class WorkspaceEntryRow extends StatelessWidget {
       onLongPressHint: l10n.botsMoreActions,
       child: GestureDetector(
         onLongPress: () {
-          HapticFeedback.mediumImpact();
+          Feel.press();
           onLongPress!();
         },
         child: row,
@@ -809,7 +823,7 @@ class _SearchSliver extends ConsumerWidget {
               onLongPressHint: l10n.botsMoreActions,
               child: GestureDetector(
                 onLongPress: () {
-                  HapticFeedback.mediumImpact();
+                  Feel.press();
                   hit.isDirectory ? onFolderMenu(hit.path) : onFileMenu(hit.path, null);
                 },
                 child: row,
@@ -853,7 +867,7 @@ Future<bool?> showWorkspaceFolderMenu(
   required String name,
   required String path,
 }) {
-  HapticFeedback.selectionClick();
+  Feel.tick();
   return showAppSheet<bool>(
     context,
     builder: (sheet) {

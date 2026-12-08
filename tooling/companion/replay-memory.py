@@ -3,6 +3,7 @@
 import argparse
 import base64
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -53,11 +54,16 @@ class Report:
                     else:
                         item['done'] = event
                 elif kind == 'done':
-                    self.complete = event['success'] is not None
-                    self.success = event['success']
+                    success = event.get('success')
+                    if type(success) is not bool:
+                        self.issue = 'done.success must be a boolean'
+                    elif self.success is not False:
+                        self.success = success
         except (ValueError, KeyError, TypeError) as error:
-            self.complete = False
             self.issue = f'incomplete reporter stream: {error}'
+        self.complete = self.issue is None and self.success is not None
+        if not self.complete and self.success is not False:
+            self.success = None
 
     def check(self, name):
         found = [item for item in self.tests.values() if item['test']['name'] == name]
@@ -162,6 +168,11 @@ class BatchReport:
                 raise ValueError('a batch has no actual child exit')
             if any(not report.complete for _, report in results.values()):
                 raise ValueError('a Dart batch did not complete')
+            for identifier, (_, report) in results.items():
+                for item in report.tests.values():
+                    owner = self.owners.get(item['test']['name'])
+                    if owner is not None and owner != identifier:
+                        raise ValueError('required test appeared in another batch')
             if any(report.check(name)[0] != 'PASS' for _, report in results.values() for name in self.guards):
                 raise ValueError('every batch must complete every guard')
             successful = all(code == 0 and report.success is True and
@@ -445,9 +456,10 @@ def run_windows_suite(root, key, suite, cases, output, log):
         if comspec is None:
             raise OSError('COMSPEC is missing or cannot be resolved')
         comspec = os.path.abspath(comspec)
-    with tempfile.TemporaryDirectory(prefix=f'{key}-replay-') as folder:
+    folder = Path(tempfile.mkdtemp(prefix=f'{key}-replay-'))
+    try:
         # Resolve the actual temporary paths before measuring any command.
-        batches = windows_batches(key, suite, cases, Path(folder), executable, environment, comspec)
+        batches = windows_batches(key, suite, cases, folder, executable, environment, comspec)
         codes = []
         with (output / f'{key}.jsonl').open('w', encoding='utf-8', newline='\n') as canonical:
             def emit(event):
@@ -477,54 +489,69 @@ def run_windows_suite(root, key, suite, cases, output, log):
                       'report_base64': base64.b64encode(raw).decode('ascii') if raw is not None else None})
             emit({'type': 'replayBatchesDone'})
         return batch_exit(codes)
+    finally:
+        try:
+            shutil.rmtree(folder)
+        except OSError as error:
+            log.write(f'Could not clean up {folder}: {error}\n')
+
+
+def run_suite(root, key, suite, cases, output):
+    # A failed new launch must never reuse a previous run's green report.
+    (output / f'{key}.jsonl').unlink(missing_ok=True)
+    names = set(suite['guards'])
+    names.update(check['name'] for case in cases for check in case['checks'] if check['suite'] == key)
+    command = [*suite['command'], '--name', '^(?:' + '|'.join(re.escape(n) for n in sorted(names)) + ')$',
+               '--file-reporter', f'json:{output / (key + ".jsonl")}']
+    with (output / f'{key}.log').open('w', encoding='utf-8') as log:
+        package = root / suite['cwd'] / '.dart_tool'
+        if any(not (package / name).is_file() for name in ('package_config.json', 'package_graph.json')):
+            log.write('NOT_RUN: resolve dependencies explicitly before offline replay; implicit pub is disabled here\n')
+            return None
+        if os.name == 'nt' and key in ('sdk', 'app'):
+            try:
+                return run_windows_suite(root, key, suite, cases, output, log)
+            except (OSError, ValueError) as error:
+                log.write(f'NOT_RUN: {error}\n')
+                return None
+        try:
+            return subprocess.run(command, cwd=root / suite['cwd'], stdout=log,
+                                  stderr=subprocess.STDOUT, check=False).returncode
+        except OSError as error:
+            log.write(f'NOT_RUN: {error}\n')
+            return None
 
 
 def run_suites(root, data, output, engine_report=None):
     exits = {}
+    others = {}
     for key, suite in data['suites'].items():
-        if key == 'engine':
-            target = output / 'engine.xml'
-            if engine_report is not None:
-                if engine_report != target:
-                    target.unlink(missing_ok=True)
-                    if engine_report.is_file():
-                        target.write_bytes(engine_report.read_bytes())
-                exits[key] = None
-            else:
-                with target.open('w', encoding='utf-8') as report, (output / 'engine.log').open('w', encoding='utf-8') as log:
-                    try:
-                        exits[key] = subprocess.run(suite['command'], cwd=root, stdout=report,
-                            stderr=log, check=False).returncode
-                    except OSError as error:
-                        exits[key] = None
-                        log.write(f'NOT_RUN: {error}\n')
+        if key != 'engine':
+            others[key] = suite
             continue
-        # A failed new launch must never reuse a previous run's green report.
-        (output / f'{key}.jsonl').unlink(missing_ok=True)
-        names = set(suite['guards'])
-        names.update(check['name'] for case in data['cases'] for check in case['checks']
-                     if check['suite'] == key)
-        command = [*suite['command'], '--name', '^(?:' + '|'.join(re.escape(n) for n in sorted(names)) + ')$',
-                   '--file-reporter', f'json:{output / (key + ".jsonl")}']
-        with (output / f'{key}.log').open('w', encoding='utf-8') as log:
-            package = root / suite['cwd'] / '.dart_tool'
-            if any(not (package / name).is_file() for name in ('package_config.json', 'package_graph.json')):
-                exits[key] = None
-                log.write('NOT_RUN: resolve dependencies explicitly before offline replay; implicit pub is disabled here\n')
-                continue
-            if os.name == 'nt' and key in ('sdk', 'app'):
+        target = output / 'engine.xml'
+        if engine_report is not None:
+            if engine_report != target:
+                target.unlink(missing_ok=True)
+                if engine_report.is_file():
+                    target.write_bytes(engine_report.read_bytes())
+            exits[key] = None
+        else:
+            with target.open('w', encoding='utf-8') as report, (output / 'engine.log').open('w', encoding='utf-8') as log:
                 try:
-                    exits[key] = run_windows_suite(root, key, suite, data['cases'], output, log)
-                except (OSError, ValueError) as error:
+                    exits[key] = subprocess.run(suite['command'], cwd=root, stdout=report,
+                        stderr=log, check=False).returncode
+                except OSError as error:
                     exits[key] = None
                     log.write(f'NOT_RUN: {error}\n')
-                continue
-            try:
-                exits[key] = subprocess.run(command, cwd=root / suite['cwd'], stdout=log,
-                                             stderr=subprocess.STDOUT, check=False).returncode
-            except OSError as error:
-                exits[key] = None
-                log.write(f'NOT_RUN: {error}\n')
+    # The SDK and app suites share nothing but the checkout, each writes its own report
+    # and log, and each costs a compile: side by side the replay takes the longer one.
+    # Windows keeps them in turn, as its batched launches always did.
+    workers = 1 if os.name == 'nt' else max(1, len(others))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        launched = {key: pool.submit(run_suite, root, key, suite, data['cases'], output)
+                    for key, suite in others.items()}
+    exits.update((key, future.result()) for key, future in launched.items())
     return exits
 
 

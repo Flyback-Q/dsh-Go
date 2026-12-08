@@ -4,15 +4,15 @@
   "sources": [
     {
       "path": "app/test/companion/companion_host_memory_transport_test.dart",
-      "sha256": "5657ec64cbe02af4566032734ac6a77fee18d50f228dc88ec7008576bdf031a9"
+      "sha256": "e1f9cee6b9f0afee0de2797d185dd6ec6b49e2b32a95ee39990b9abcf69eee0c"
     },
     {
       "path": "app/test/companion/companion_host_usage_owner_test.dart",
-      "sha256": "357596a29af251eb30c36ccebdeafcad2d98c6ceaeacc975119e0ec70f0a9277"
+      "sha256": "d32f2cfb6f63a1fd92079d24e2c84f0eab8588bb3b343ddc9c40cdaec4a9d8e5"
     },
     {
       "path": "app/test/companion/companion_initiative_owner_test.dart",
-      "sha256": "606c8ae2776ea815ccce4dbfbfdbca08d5f52305b9f9b38a44233b6ea52ff506"
+      "sha256": "6306dcbf6e3155e225a07aa3112efaae9982ff4f70e10a212cbfb75dca4a4d49"
     },
     {
       "path": "app/test/companion/companion_initiative_test.dart",
@@ -20,11 +20,11 @@
     },
     {
       "path": "app/test/companion/companion_invite_test.dart",
-      "sha256": "53d395e076664e5213f785a32f843c195fa6c5e2afd083ea0e1ce79eb7a512fc"
+      "sha256": "687eede93eb7d3b3ca10c28b128b324cc97fada111ed0e8b511156f8ec5a2b97"
     },
     {
       "path": "app/test/companion/companion_light_test.dart",
-      "sha256": "271c7aced1bbcdcb0eafc9f17d81057fa3e57bfd65cdf92be8e900d49fe806a5"
+      "sha256": "942b47c6aa56f820c25c3b86ec7ef26fe4dd9f80f0d2bc60bd709ba02860a705"
     },
     {
       "path": "app/test/companion/companion_memory_control_replay_test.dart",
@@ -44,23 +44,23 @@
     },
     {
       "path": "app/test/companion/companion_memory_lifecycle_test.dart",
-      "sha256": "542155f1516fd08f8d8639e4be4590f727c9020f5ff2111197bbc98299edbe51"
+      "sha256": "da660f8208f05903db5b178541f124a549fa9ea927198cdc52eb08cf06ff7df1"
     },
     {
       "path": "app/test/companion/companion_memory_owner_test.dart",
-      "sha256": "6a92fe283d595ce9586929126ec18c22d9a181c2b7848f9bad08bd6a7eeef9d3"
+      "sha256": "f90d13aacc44d0bb8de92c7ce4f096a9dbf902d7fd7864ca12439af60c28c111"
     },
     {
       "path": "app/test/companion/companion_memory_worker_test.dart",
-      "sha256": "bd7c6b95387df856f128b81c02d4290b15b00891f471f5a647f8b47fbe7944d4"
+      "sha256": "4125b342998877bfefadc04ce5cb70c13db27a0de884ab8893380f34995f9fee"
     },
     {
       "path": "app/test/companion/companion_page_test.dart",
-      "sha256": "12a2d059cfbf1adc86afa17dc57ab271792feb9bd0d48dd0726f9992628df031"
+      "sha256": "47d9080573a09b17fd8bd1902636a89f645befac3ee081c195d777d0d3981381"
     },
     {
       "path": "app/test/companion/companion_recall_room_test.dart",
-      "sha256": "9cca44110aba5e724ea99d859b5766d9b6bdd8af5eb2009bc1ccdcf256b932b5"
+      "sha256": "2a2a8a20eb9ac58f3d4535340f6af13bbdfd259f1f0fe70bf8c4b88889ef146c"
     },
     {
       "path": "app/test/companion/companion_signal_initiative_test.dart",
@@ -72,7 +72,7 @@
     },
     {
       "path": "app/test/companion/companion_stream_state_test.dart",
-      "sha256": "0508767304291b43753c8fb34b59c2dfd4f86760d80ae5e3d77bd787f0dab8ce"
+      "sha256": "9260b6d79b645f49ac339c1f830291a347a0158c4c70075e96d8fa6c864e3032"
     },
     {
       "path": "app/test/companion/companion_test_settle.dart",
@@ -96,11 +96,19 @@
     },
     {
       "path": "app/test/support/bundle.dart",
-      "sha256": "d18cc5eefcd1ca038ab3f54e7ef66652a8ec92a948345368aaa3ad77af0c296f"
+      "sha256": "c59d1e292e2a6ad93c9c226b0f4f96881b7844411cfaa1cc43cffe7730b285db"
     },
     {
       "path": "app/test/support/bundle_widgets.dart",
       "sha256": "f05642e65cc15318c82fa1410fc6a3a0326c98baa1a3be4db73375a8bac720fe"
+    },
+    {
+      "path": "app/test/support/companion_notes_peer.dart",
+      "sha256": "8dafe139457fcbbfa42b4e75b89a89dea03a386bd49be6deb43fe8d7bb93eee0"
+    },
+    {
+      "path": "app/test/support/companion_session_peer.dart",
+      "sha256": "f14b34281b0b7714e65bbc7af34930e2c66545747f9031c347a9ebf1cd000f14"
     },
     {
       "path": "app/test/support/test_defaults.dart",
@@ -108,7 +116,7 @@
     },
     {
       "path": "app/test/support/test_fonts.dart",
-      "sha256": "1589e0444197a54a30cd933da0d868cabb8071187c1fb48d9e1161a555c5e25f"
+      "sha256": "48b8cb6c3a43109b96d140021cc15fe6ae89481ceca534cf7d082a211239732c"
     },
     {
       "path": "app/tool/companion_memory_replay_test.dart",
@@ -116,11 +124,11 @@
     },
     {
       "path": "packages/dsh_client/test/companion_auxiliary_api_test.dart",
-      "sha256": "20b95fc8e110d879f74d890f735f8b5734d56fca1871bf33f00b6e77845bb85b"
+      "sha256": "e8a0602c074dd1532442a527f9976323d722a4d09f8041445fee9beab64071b9"
     },
     {
       "path": "packages/dsh_client/test/companion_followup_store_test.dart",
-      "sha256": "531e4c9868ba9b32783f04de908aa0c51cb1f0dd3637751d338d79230367bf4e"
+      "sha256": "afb30414a6bf9feaf9e86281e626958f6cc180ea236e70840ecb3087a5554106"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_chat_replay_test.dart",
@@ -128,15 +136,15 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_control_anchor_test.dart",
-      "sha256": "82d4c73cfdbc85165a0b8d1db56c2a96bd3a943243fd289682dd4b2ec5382f8b"
+      "sha256": "def64627dbb6f605699e036b123117b8e748c30f06611a2b09c0d040c51b5de9"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_delete_lineage_test.dart",
-      "sha256": "bb37a75f47d01484c9f637008c4aecfaca160b7c7047ff6d552736bdad5db882"
+      "sha256": "55669128f3666dc937919ba8dedceda004911821fed92bcda55359888888e8f5"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_flow_test.dart",
-      "sha256": "feec91dfc7ec7b14e6954045091f23840a29436eb9456b35963946e9944fae2d"
+      "sha256": "0ab19718f0e25f556cf3afedf1f71c735914a8ca072f0a247091bf3502228eb6"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_merge_rules_test.dart",
@@ -144,27 +152,27 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_merge_test.dart",
-      "sha256": "d31d2406c986fe89d5d4385f050518bcbd7abc6739083c9c009af7c4a710546c"
+      "sha256": "49ea914c476c4da45e12acc97b418cf560adc64819a875fa3204ab1c772b34cf"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_rules_test.dart",
-      "sha256": "3870de055e3b4308ebf94816b5b958e14e9e6679125ba9dedf6d1f8d3a73f232"
+      "sha256": "df030f8dac054adb5a16f68c1d401dd2c4d90b144455b5bfbefa0f2e053baa30"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_store_test.dart",
-      "sha256": "012bf37a12b2b110f377d4b81dd75ec7f1feb8d44473aaba0ae79801a2b52fa0"
+      "sha256": "893ae9838efe4305e25f059146d870398da47f34cb6a5b1f99dea68aedaa5671"
     },
     {
       "path": "packages/dsh_client/test/companion_migration_recovery_test.dart",
-      "sha256": "9086077918b958e9a991eb227d0bd11c9e80a6f054659aaab8b523f5187ecac4"
+      "sha256": "017218d1ef1521779dfbcdaeea270caef3adf806a7b0cbb0010ef1e65b6b782b"
     },
     {
       "path": "packages/dsh_client/test/companion_prompt_commit_test.dart",
-      "sha256": "1cac1ae1cbb4a4c8c17137585688d9988a410bd0925b8bd0c05d9929d80c83f0"
+      "sha256": "9fa4cd92fad518777466d39f6021c242d29107a3c14bc64af23dbda9f1aae350"
     },
     {
       "path": "packages/dsh_client/test/companion_prompt_context_test.dart",
-      "sha256": "fd1f0796ef0d6cc5faaa193be7c831f9bbe7f7bbd5368318e28a5faa579e77b7"
+      "sha256": "68d8a2866fbaa02cd398f142354ef4e0011775ff6aecfff7d56b311396e609a4"
     },
     {
       "path": "packages/dsh_client/test/support/fake_dsh.dart",
@@ -172,7 +180,7 @@
     },
     {
       "path": "packages/dsh_client/test/support/old_memory_schema.dart",
-      "sha256": "0401da32cb81c9f9e5040322146aefa974d834a3113b8f844a6ae97af99cd761"
+      "sha256": "430d02f170d91b56552338ecd0fa038a555a38dc99fec56d6d3aee14c99ea6c6"
     },
     {
       "path": "packages/dsh_client/tool/companion_memory_replay_test.dart",
@@ -180,15 +188,15 @@
     },
     {
       "path": "runtime/tests/companion-chat-usage-integration.test.mjs",
-      "sha256": "05f20ae7ad6fa3e974deb19ec72c5b2c0c2874daf826a845c15ef4064579b764"
+      "sha256": "f25d00e38119e11ccd702cbd712025361c2b62335e09686f801ea441c2aa8e9b"
     },
     {
       "path": "runtime/tests/companion-phone-memory-integration.test.mjs",
-      "sha256": "a41d8b8876b26aee83885e52e8f91778d7648fe7b1306d8579fcdd1ab75291fb"
+      "sha256": "f553bf4e40884a5eab2cda981e1cf7b266b8943726f4fa1c02636aa9ea54dc7c"
     },
     {
       "path": "runtime/tests/companion-phone-memory-replay.test.mjs",
-      "sha256": "67a5b8785f3fc18a15fcbe02308e80b536da94a51e5f17a0ec88c9ae28b85c81"
+      "sha256": "af8fd7dfdaba99568fceae85f06c26f9afffd1bd8912e9e1e1a5d2419cf83ce4"
     },
     {
       "path": "runtime/tests/fixtures/companion-phone-replay.mjs",
@@ -196,11 +204,11 @@
     },
     {
       "path": "runtime/tests/fixtures/companion-phone-restart.mjs",
-      "sha256": "cb7076d70c72936fac7cdff4d2bd647492403893df10da417484fef0dd373d08"
+      "sha256": "9b34d3241627a883cc5d4b0d24ec1946605fe2b16a2031953d3c172bcf2760b1"
     },
     {
       "path": "runtime/tests/fixtures/companion-recall-engine.mjs",
-      "sha256": "53fcfa6da31001c7cb3a59cc1eb83a9ab35281ebe7121fc28c5636037a0fcc92"
+      "sha256": "79ec83021f9bbdbb162aa315525527a4b6e1ecbf1a5cc98a3e80ff3066aa84b6"
     },
     {
       "path": "tooling/companion/fixtures/phone-context.json",

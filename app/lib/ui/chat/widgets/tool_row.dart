@@ -11,6 +11,7 @@ import '../../../l10n/l10n.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/fluid_bits.dart';
 import '../../common/smooth_size.dart';
+import '../../common/text_shimmer.dart';
 import '../../common/tool_glyph.dart';
 import '../../fx/orbs/thinking_orb.dart';
 import '../../plugins/view/plugin_view.dart' show DshUiParsed, PluginToolCard;
@@ -95,6 +96,8 @@ class ToolRow extends StatefulWidget {
 
 class _ToolRowState extends State<ToolRow> {
   ToolView? _view;
+  _ToolHeader? _header;
+  VoidCallback? _onHeaderTap;
 
   /// 用户点过之后的展开状态;没点过时按内容定:带原生卡片的默认展开
   /// (结果到了、卡片出现时也随之展开),其余默认收起。
@@ -104,6 +107,8 @@ class _ToolRowState extends State<ToolRow> {
 
   bool _expandedFor(ToolView v) =>
       _toggled ?? (widget.card == ToolCardPlacement.inline && (v.pluginView is DshUiParsed || v.media != null));
+
+  void _tapHeader() => _onHeaderTap?.call();
 
   @override
   Widget build(BuildContext context) {
@@ -131,22 +136,43 @@ class _ToolRowState extends State<ToolRow> {
     final pending = auto ? null : request;
     final opener = widget.onOpenSubagent;
     final child = opener == null ? null : subagentIdOf(widget.item, v);
+    _onHeaderTap = () {
+      if (child != null && opener!(child)) return;
+      setState(() => _toggled = !expanded);
+    };
+    final l10n = context.l10n;
+    final blocked = v.sandboxBlocked;
+    final title = expanded && widget.card == ToolCardPlacement.inline && v.pluginView is DshUiParsed
+        ? null
+        : v.pluginTitle;
+    final kind = _trailKind(v, auto);
+    final phone = v.phoneResult;
+    final heading = (
+      name: v.name,
+      verb: v.verb,
+      summary: blocked ? l10n.chatToolNeedsApproval : title ?? v.summary,
+      code: v.summaryIsCode && !blocked && title == null,
+      blocked: blocked,
+      expanded: expanded,
+      opens: child != null,
+      trail: (
+        kind: kind,
+        status: v.item.status,
+        orb: kind == 'spinner' && !AppMotion.fluid(context) ? _orbFor(toolKindOf(v.item)) : null,
+        phone: phone == null ? null : (word: phone.word, fault: phone.isFault),
+        counts: kind == ToolStatus.succeeded.name ? v.diffCounts : null,
+      ),
+    );
+    // A file's content grows for many deltas while its path and everything else
+    // the header shows stay the same: keep the header; a tap reaches this build's
+    // callback through [_tapHeader].
+    if (_header?.heading != heading) _header = _ToolHeader(heading: heading, onTap: _tapHeader);
+    final inlineImages = widget.card == ToolCardPlacement.inline && v.hasInlineImagePreview;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _ToolHeader(
-          view: v,
-          autoAllowing: auto,
-          expanded: expanded,
-          opens: child != null,
-          // 卡片正摊开在下面(标题就在卡片上):行里照旧写参数摘要。
-          titled: !(expanded && widget.card == ToolCardPlacement.inline && v.pluginView is DshUiParsed),
-          onTap: () {
-            if (child != null && opener!(child)) return;
-            setState(() => _toggled = !expanded);
-          },
-        ),
+        _header!,
         ExpandReveal(
           open: expanded,
           child: Padding(
@@ -158,12 +184,17 @@ class _ToolRowState extends State<ToolRow> {
               // 那一行不再画卡片(卡片在外面)。
               final parse? when widget.card == ToolCardPlacement.inline => PluginToolCard(
                 parse: parse,
-                fallback: ToolDetail(view: v),
+                fallback: ToolDetail(view: v, showImages: !inlineImages),
               ),
-              _ => ToolDetail(view: v),
+              _ => ToolDetail(view: v, showImages: !inlineImages),
             },
           ),
         ),
+        if (inlineImages)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            child: ToolImages(view: v, inline: true),
+          ),
         if (widget.card == ToolCardPlacement.inline && v.questionReplies.isNotEmpty)
           QuestionReplyCard(replies: v.questionReplies),
         if (pending != null)
@@ -184,53 +215,51 @@ class _ToolRowState extends State<ToolRow> {
   }
 }
 
+typedef _TrailData = ({
+  String kind,
+  ToolStatus status,
+  OrbState? orb,
+  ({String word, bool fault})? phone,
+  ({int added, int removed})? counts,
+});
+
+typedef _Heading = ({
+  String name,
+  String verb,
+  String summary,
+  bool code,
+  bool blocked,
+  bool expanded,
+  bool opens,
+  _TrailData trail,
+});
+
 class _ToolHeader extends StatelessWidget {
-  const _ToolHeader({
-    required this.view,
-    this.autoAllowing = false,
-    required this.expanded,
-    this.opens = false,
-    this.titled = true,
-    required this.onTap,
-  });
-
-  final ToolView view;
-  final bool autoAllowing;
-  final bool expanded;
-
-  /// A tap opens another conversation: a chevron at the row's end.
-  final bool opens;
-
-  /// 摘要用原生卡片的标题(有的话)。
-  final bool titled;
+  const _ToolHeader({required this.heading, required this.onTap});
+  final _Heading heading;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
     final dsh = DshColors.of(context);
-    final status = view.item.status;
-    final blocked = view.sandboxBlocked;
-    final failed = status == ToolStatus.failed && !blocked && (view.phoneResult?.isFault ?? true);
-
-    final title = titled ? view.pluginTitle : null;
-    final summary = blocked ? l10n.chatToolNeedsApproval : title ?? view.summary;
+    final (:name, :verb, :summary, :code, :blocked, :expanded, :opens, :trail) = heading;
+    final failed = trail.status == ToolStatus.failed && !blocked && (trail.phone?.fault ?? true);
     final summaryColor = failed ? dsh.danger : dsh.textTertiary;
-    final summaryStyle = view.summaryIsCode && !blocked && title == null
+    final summaryStyle = code
         ? AppType.mono(size: 12.5, color: summaryColor, height: 1.3)
         : StreamRow.detail(context)?.copyWith(color: summaryColor);
 
     return Semantics(
       button: true,
       expanded: opens ? null : expanded,
-      label: '${view.verb} $summary',
+      label: '$verb $summary',
       child: StreamRowFrame(
         onTap: onTap,
         child: Row(
           children: [
-            if (blocked) const _LockGlyph() else ToolGlyph(name: view.name, size: StreamRow.lead),
+            if (blocked) const _LockGlyph() else ToolGlyph(name: name, size: StreamRow.lead),
             const SizedBox(width: StreamRow.gap),
-            Text(view.verb, style: StreamRow.label(context)),
+            TextShimmer(verb, style: StreamRow.label(context), active: trail.kind == 'spinner', exclusive: true),
             if (summary.isNotEmpty) ...[
               const StreamDot(),
               Expanded(
@@ -249,16 +278,12 @@ class _ToolHeader extends StatelessWidget {
               duration: AppMotion.of(context, AppMotion.quick),
               alignment: Alignment.centerRight,
               child: AppMotion.fluid(context)
-                  ? _FluidTrail(view: view, autoAllowing: autoAllowing)
+                  ? _FluidTrail(trail: trail)
                   : AnimatedSwitcher(
                       duration: AppMotion.of(context, AppMotion.quick),
                       layoutBuilder: (current, previous) =>
                           Stack(alignment: Alignment.centerRight, children: [...previous, ?current]),
-                      child: _StatusTrail(
-                        key: ValueKey(_trailKind(view, autoAllowing)),
-                        view: view,
-                        autoAllowing: autoAllowing,
-                      ),
+                      child: _StatusTrail(key: ValueKey(trail.kind), trail: trail),
                     ),
             ),
             if (opens) ...[const SizedBox(width: 4), Icon(AppIcons.disclosure, size: 16, color: dsh.textTertiary)],
@@ -291,10 +316,9 @@ class _LockGlyph extends StatelessWidget {
 /// tool that just succeeded draws a check for a moment and then goes quiet, as a
 /// finished row is. Only one seen finishing: a row built finished stays empty.
 class _FluidTrail extends StatefulWidget {
-  const _FluidTrail({required this.view, required this.autoAllowing});
+  const _FluidTrail({required this.trail});
 
-  final ToolView view;
-  final bool autoAllowing;
+  final _TrailData trail;
 
   @override
   State<_FluidTrail> createState() => _FluidTrailState();
@@ -309,9 +333,9 @@ class _FluidTrailState extends State<_FluidTrail> {
   @override
   void didUpdateWidget(_FluidTrail old) {
     super.didUpdateWidget(old);
-    final before = _trailKind(old.view, old.autoAllowing);
-    final now = _trailKind(widget.view, widget.autoAllowing);
-    if (before == 'spinner' && now == 'empty' && widget.view.item.status == ToolStatus.succeeded) {
+    final before = old.trail.kind;
+    final now = widget.trail.kind;
+    if (before == 'spinner' && now == 'empty' && widget.trail.status == ToolStatus.succeeded) {
       _justDone = true;
       _hold?.cancel();
       _hold = Timer(_checkFor, () {
@@ -332,11 +356,11 @@ class _FluidTrailState extends State<_FluidTrail> {
   @override
   Widget build(BuildContext context) {
     final dsh = DshColors.of(context);
-    final kind = _trailKind(widget.view, widget.autoAllowing);
+    final kind = widget.trail.kind;
     final Widget child = switch (kind) {
       'spinner' => QuietArc(key: const ValueKey('spinner'), color: dsh.textTertiary),
       'empty' when _justDone => DrawnCheck(key: const ValueKey('done'), size: 14, color: dsh.textTertiary),
-      _ => _StatusTrail(key: ValueKey(kind), view: widget.view, autoAllowing: widget.autoAllowing),
+      _ => _StatusTrail(key: ValueKey(kind), trail: widget.trail),
     };
     return AnimatedSwitcher(
       duration: AppMotion.of(context, AppMotion.standard),
@@ -372,12 +396,8 @@ OrbState _orbFor(ToolKind kind) => switch (kind) {
 
 /// 行尾状态:运行中小光球 / 失败 ✕ / 已拒绝 / 已取消 / diff 统计。成功默认安静。
 class _StatusTrail extends StatelessWidget {
-  const _StatusTrail({super.key, required this.view, this.autoAllowing = false});
-
-  final ToolView view;
-
-  /// 等待确认但已被"本对话都允许"自动放行:看起来就是在运行。
-  final bool autoAllowing;
+  const _StatusTrail({super.key, required this.trail});
+  final _TrailData trail;
 
   @override
   Widget build(BuildContext context) {
@@ -386,25 +406,25 @@ class _StatusTrail extends StatelessWidget {
     final dsh = DshColors.of(context);
     final label = theme.textTheme.labelSmall?.copyWith(fontSize: 12);
 
-    if (view.phoneResult case final phone?) {
-      return Text(phone.word, style: label?.copyWith(color: phone.isFault ? dsh.danger : dsh.textTertiary));
+    if (trail.phone case final phone?) {
+      return Text(phone.word, style: label?.copyWith(color: phone.fault ? dsh.danger : dsh.textTertiary));
     }
-    switch (view.item.status) {
+    switch (trail.status) {
       case ToolStatus.streaming || ToolStatus.running:
-      case ToolStatus.awaitingApproval when autoAllowing:
+      case ToolStatus.awaitingApproval when trail.kind == 'spinner':
         // 点阵小光球(Libraries.dev 思考光球),按工具在做的事选一段。
-        return ThinkingOrb(state: _orbFor(toolKindOf(view.item)), size: OrbSize.px20, displaySize: 18);
+        return ThinkingOrb(state: trail.orb!, size: OrbSize.px20, displaySize: 18);
       case ToolStatus.awaitingApproval:
         return Text(l10n.commonWaitingApproval, style: label?.copyWith(color: dsh.warning));
       case ToolStatus.failed:
-        if (view.sandboxBlocked) return const SizedBox.shrink();
+        if (trail.kind == 'empty') return const SizedBox.shrink();
         return Icon(AppIcons.failed, size: 16, color: dsh.danger);
       case ToolStatus.denied:
         return Text(l10n.commonDeclined, style: label?.copyWith(color: dsh.warning));
       case ToolStatus.cancelled:
         return Text(l10n.commonCancelled, style: label?.copyWith(color: dsh.textTertiary));
       case ToolStatus.succeeded:
-        final counts = view.diffCounts;
+        final counts = trail.counts;
         if (counts == null) return const SizedBox.shrink();
         return DiffCounts(added: counts.added, removed: counts.removed);
     }
@@ -414,22 +434,26 @@ class _StatusTrail extends StatelessWidget {
 /// 工具详情:参数 + 结果,铺在代码井里。按工具类型选渲染:
 /// read 行号、edit/write diff、write 新文件代码、bash ANSI 输出。
 class ToolDetail extends StatelessWidget {
-  const ToolDetail({super.key, required this.view});
+  const ToolDetail({super.key, required this.view, this.showImages = true});
 
   final ToolView view;
+  final bool showImages;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
+    final hasWallpaper = DshSurfaces.maybeOf(context)?.hasWallpaper ?? false;
+    final wellBg = hasWallpaper ? dsh.codeWellBg.withValues(alpha: 0.72) : dsh.codeWellBg;
+    final wellBorder = hasWallpaper ? dsh.codeWellBorder.withValues(alpha: 0.55) : dsh.codeWellBorder;
     final item = view.item;
     final monoStyle = AppType.monoSmall(color: dsh.codeWellFg);
 
     final sections = <Widget>[];
     void section(String title, Widget body) {
       if (sections.isNotEmpty) {
-        sections.add(Divider(height: 1, thickness: 0.5, color: dsh.codeWellBorder));
+        sections.add(Divider(height: 1, thickness: 0.5, color: wellBorder));
       }
       sections.add(
         Padding(
@@ -550,32 +574,34 @@ class ToolDetail extends StatelessWidget {
       } else {
         // Images belong to the result: under its text, or in its place.
         final text = view.resultText.trimRight();
-        final images = view.hasImages
+        final images = showImages && view.hasImages
             ? Padding(
                 padding: EdgeInsets.fromLTRB(12, text.isEmpty ? 4 : 0, 12, 12),
                 child: ToolImages(view: view),
               )
             : null;
-        imagesShown = images != null;
-        section(
-          resultTitle,
-          text.isEmpty
-              ? images ??
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                      child: Text(
-                        l10n.chatNoOutput,
-                        style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
-                      ),
-                    )
-              : images == null
-              ? textWell(resultTitle, text, ansi: true)
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [textWell(resultTitle, text, ansi: true), images],
-                ),
-        );
+        imagesShown = images != null || !showImages;
+        if (text.isNotEmpty || images != null || !view.hasImages) {
+          section(
+            resultTitle,
+            text.isEmpty
+                ? images ??
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                        child: Text(
+                          l10n.chatNoOutput,
+                          style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+                        ),
+                      )
+                : images == null
+                ? textWell(resultTitle, text, ansi: true)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [textWell(resultTitle, text, ansi: true), images],
+                  ),
+          );
+        }
       }
     } else if (item.status == ToolStatus.denied) {
       section(
@@ -611,10 +637,10 @@ class ToolDetail extends StatelessWidget {
 
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: dsh.codeWellBg,
+        color: wellBg,
         shape: RoundedSuperellipseBorder(
           borderRadius: AppShape.radiusMd,
-          side: BorderSide(color: dsh.codeWellBorder, width: 0.5),
+          side: BorderSide(color: wellBorder, width: 0.5),
         ),
       ),
       child: Squircle.clip(
@@ -707,32 +733,48 @@ class _ToolGroupState extends State<ToolGroup> {
     final shown = tools.where((tool) => _liveKeys.contains(tool.key) || _active(tool)).toList();
     final summary = summarizeTools(tools);
     final failed = summary.failed;
+    final stripImages = _expanded ? const <ToolImageRef>[] : collectToolImageRefs(tools);
 
     void toggle() => setState(() => _expanded = !_expanded);
-    final header = Semantics(
-      button: true,
-      expanded: _expanded,
-      label: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
-      excludeSemantics: true,
+    final header = StreamRowFrame(
       onTap: toggle,
-      child: StreamRowFrame(
-        onTap: toggle,
-        child: Row(
-          children: [
-            ToolGlyph(name: _leadingTool(tools), size: StreamRow.lead),
-            const SizedBox(width: StreamRow.gap),
-            Expanded(
-              child: Text(summary.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: StreamRow.label(context)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: _expanded,
+              label: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
+              excludeSemantics: true,
+              onTap: toggle,
+              child: Row(
+                children: [
+                  ToolGlyph(name: _leadingTool(tools), size: StreamRow.lead),
+                  const SizedBox(width: StreamRow.gap),
+                  Expanded(
+                    child: Text(
+                      summary.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: StreamRow.label(context),
+                    ),
+                  ),
+                  if (failed > 0) ...[
+                    const SizedBox(width: 8),
+                    Icon(AppIcons.failed, size: 14, color: dsh.danger),
+                    Text('$failed', style: AppType.tabular(AppType.monoLabel(color: dsh.danger))),
+                  ],
+                ],
+              ),
             ),
-            if (failed > 0) ...[
-              const SizedBox(width: 8),
-              Icon(AppIcons.failed, size: 14, color: dsh.danger),
-              Text('$failed', style: AppType.tabular(AppType.monoLabel(color: dsh.danger))),
-            ],
-            const SizedBox(width: 4),
-            StreamChevron(open: _expanded),
+          ),
+          if (stripImages.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            ToolImageStrip(images: stripImages),
           ],
-        ),
+          const SizedBox(width: 4),
+          ExcludeSemantics(child: StreamChevron(open: _expanded)),
+        ],
       ),
     );
 

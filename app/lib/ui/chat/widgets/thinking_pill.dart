@@ -16,6 +16,7 @@ import '../../../state/sessions_state.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/pressable.dart';
 import '../../common/smooth_size.dart';
+import '../../common/text_shimmer.dart';
 import '../../common/think_glyph.dart';
 import '../../engine_settings/engine_settings_page.dart' show openSettingsPage;
 import '../../fx/orbs/thinking_orb.dart';
@@ -92,6 +93,10 @@ String _firstLine(String text) {
 class _ThinkingPillState extends State<ThinkingPill> {
   bool _expanded = false;
 
+  /// Reasoning can grow while all four inputs to the header stay the same.
+  (bool, bool, String, Widget?)? _headerInputs;
+  late Widget _header;
+
   /// 收起动画期间还要画的那块内容:收起时它已经不该在树上了,但高度收回
   /// 去的过程里得先留着,不能啪地消失留下一块空白。
   Widget? _body;
@@ -124,17 +129,13 @@ class _ThinkingPillState extends State<ThinkingPill> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildHeader(BuildContext context, String preview) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     // 深色底上品牌蓝提一档亮度,图形才不发闷。
     final brand = dark ? Color.lerp(_brandBlue, Colors.white, 0.3)! : _brandBlue;
     final active = widget.active;
-    // 思考中或展开了全文:内容在下面,行内不再重复一行预览。
-    final open = active || _expanded;
-    final preview = open ? '' : thinkingPreview(widget.reasoning);
     final detail = StreamRow.detail(context);
 
     final header = Row(
@@ -178,6 +179,24 @@ class _ThinkingPillState extends State<ThinkingPill> {
       ],
     );
 
+    return Semantics(
+      button: true,
+      expanded: _expanded,
+      child: StreamRowFrame(onTap: () => setState(() => _expanded = !_expanded), child: header),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.active;
+    final open = active || _expanded;
+    final preview = open ? '' : thinkingPreview(widget.reasoning);
+    final heading = (active, _expanded, preview, widget.meta);
+    if (heading != _headerInputs) {
+      _headerInputs = heading;
+      _header = Builder(builder: (context) => _buildHeader(context, preview));
+    }
+
     Widget reasoningBody() {
       if (!_expanded) return ThinkingTicker(text: widget.reasoning);
       // 展开后,点正文本身和点头部一样收起。只在展开态挂这层手势:实时窗口
@@ -214,11 +233,7 @@ class _ThinkingPillState extends State<ThinkingPill> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Semantics(
-          button: true,
-          expanded: _expanded,
-          child: StreamRowFrame(onTap: () => setState(() => _expanded = !_expanded), child: header),
-        ),
+        _header,
         // 一个槽:思考中是实时窗口,点开换成全文,一轮结束收起。
         ExpandReveal(open: open && !_windowHeld, child: _body ?? const SizedBox.shrink()),
       ],
@@ -236,7 +251,7 @@ class _ThinkingPillState extends State<ThinkingPill> {
 ///
 /// 一起动的还有转圈的图形和滚动的实时窗口。三样同时抢眼就廉价了:窗口是信息,
 /// 不能动它;这道扫光是这一行的主角;图形退一步,转得很慢(见 [ThinkGlyph])。
-class ThinkingLabel extends StatefulWidget {
+class ThinkingLabel extends StatelessWidget {
   const ThinkingLabel(this.text, {super.key, this.active = false});
 
   final String text;
@@ -247,91 +262,28 @@ class ThinkingLabel extends StatefulWidget {
   static const period = Duration(seconds: 4);
 
   @override
-  State<ThinkingLabel> createState() => _ThinkingLabelState();
-}
-
-class _ThinkingLabelState extends State<ThinkingLabel> with SingleTickerProviderStateMixin {
-  /// 现在归谁扫。
-  static _ThinkingLabelState? _owner;
-
-  AnimationController? _sweep;
-  Timer? _timer;
-
-  void _sync() {
-    final run = widget.active && !AppMotion.reduced(context);
-    if (run == (_timer != null)) return;
-    if (run) {
-      _sweep ??= AnimationController(vsync: this, duration: ThinkingLabel.sweep);
-      _timer = Timer(ThinkingLabel.lead, () {
-        _timer = Timer.periodic(ThinkingLabel.period, (_) => _play());
-        // 在计时器里接手,不在 build 里:停别人的控制器会标脏别人的子树。
-        _owner?._sweep?.reset();
-        _owner = this;
-        _play();
-      });
-    } else {
-      _timer?.cancel();
-      _timer = null;
-      _sweep?.reset();
-      _release();
-    }
-  }
-
-  void _play() {
-    // 接手的那条结束了,轮到还在思考的这条。
-    _owner ??= this;
-    if (identical(_owner, this)) _sweep!.forward(from: 0);
-  }
-
-  void _release() {
-    if (identical(_owner, this)) _owner = null;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(ThinkingLabel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.active != widget.active) _sync();
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _sweep?.dispose();
-    _release();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final style = StreamRow.label(context);
-    final label = Text(widget.text, style: style);
-    final sweep = _sweep;
-    if (sweep == null || _timer == null) return label;
-    final muted = style?.color ?? Theme.of(context).colorScheme.onSurfaceVariant;
-    final bright = Theme.of(context).colorScheme.onSurface;
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: sweep,
-        child: label,
-        builder: (context, child) {
-          if (!sweep.isAnimating) return child!;
-          return ShaderMask(
-            blendMode: BlendMode.srcIn,
-            // 亮带和标签一样宽,从标签左外走到右外:两头都是静止时的颜色,起止不跳。
-            shaderCallback: (rect) =>
-                LinearGradient(colors: [muted, bright, muted])
-                    .createShader(Rect.fromLTWH((2 * sweep.value - 1) * rect.width, 0, rect.width, rect.height)),
-            child: child,
-          );
-        },
-      ),
+    final scheme = Theme.of(context).colorScheme;
+    final muted = style?.color ?? scheme.onSurfaceVariant;
+    final bright = scheme.onSurface;
+    final shimmer = TextShimmer(
+      text,
+      style: style,
+      active: active,
+      exclusive: true,
+      lead: lead,
+      sweep: sweep,
+      period: period,
+      baseColor: muted,
+      highlightColor: bright,
     );
+    // 树上存在 AppMotionScope（正常应用与设置开关测试）时直接遵循 AppMotion.textShimmer；
+    // 独立预览或未挂 AppMotionScope 的既有单测默认启用扫光，仍受系统 reduced 门控。
+    if (context.dependOnInheritedWidgetOfExactType<AppMotionScope>() == null) {
+      return AppMotionScope(fluid: false, textShimmer: true, child: shimmer);
+    }
+    return shimmer;
   }
 }
 
@@ -351,6 +303,7 @@ class _CollapsibleReasoningBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SelectionArea(
+    selectionControls: glassSelectionControls,
     child: Semantics(
       button: true,
       hint: context.l10n.commonCollapse,
@@ -702,7 +655,11 @@ class _TranslatableReasoningState extends ConsumerState<_TranslatableReasoning> 
   @override
   void initState() {
     super.initState();
-    _listen(widget.holder.controller);
+    final controller = widget.holder.controller;
+    if (controller != null && widget.holder.language == reasoningUiLanguage) {
+      controller.update(widget.text, running: widget.active);
+    }
+    _listen(controller);
   }
 
   @override

@@ -35,7 +35,7 @@ Under each reply there is a **Read aloud** key: tap it to hear the reply, tap ag
 <!-- nav: commonSettings,voiceSettingsTitle,speechVoiceTitle -->
 `Settings › Voice › Reading voice`
 
-**Voice call** in the plus panel opens a call: just speak, pause, and it is sent; the answer is read while it is written. Start talking while the AI speaks and it stops to listen (turn off **Interrupt by speaking** in Settings); tap the light in the middle to skip an answer. At the bottom are **Mute**, **Hang up** and **Speaker** / **Earpiece**. Approvals and questions appear on the call page. The key at the top right changes the **Call background**: **Deep sea**, **My picture**, or your **Companion** from the companion room, who speaks along with the voice. Calls end when the app goes to the background.
+**Voice call** in the plus panel opens a call: just speak, pause, and it is sent; the answer is read while it is written. Start talking while the AI speaks and it stops to listen (turn off **Interrupt by speaking** in Settings); tap the light in the middle to skip an answer. At the bottom are **Mute**, **Hang up** and **Speaker** / **Earpiece**. Approvals and questions appear on the call page. The key at the top right changes the **Call background**: **Deep sea**, **My picture**, or your **Companion** from the companion room, who speaks along with the voice. **Keep call in background** is on by default so you can keep talking when switching apps or locking the screen (Android shows an ongoing call notification with mute and hang-up controls); turn it off in Settings or Call settings to end calls in the background.
 
 ## Create images and video
 
@@ -90,12 +90,12 @@ Authorization covers only the displayed task, not arbitrary future actions. It d
 
 The row under a reply copies, shares, branches and regenerates in one tap. Touch and hold an AI reply for **Copy**, **Select text**, **Quote**, **Share**, **Regenerate** and **Branch here**. Plugins with a native UI add their actions below.
 
-Touch and hold your own message for **Copy**, **Select text** and **Edit and resend**.
+Touch and hold the text of your sent message, then tap **Edit and resend** in the toolbar. **More** opens the full menu.
 
-**Regenerate**, **Branch here** and **Edit and resend** continue in a new chat and leave the original as is. The notice that appears has **Back to original chat**; after it's gone, the original is still in the chat list.
-
-- **Regenerate** works on the last reply of the chat and resends right away. It's unavailable while the AI replies, while messages are steered or queued, or when the question had files attached.
-- **Edit and resend** needs attachments added again.
+- **Regenerate** only works on the last reply in the chat and resends the original question right away. It's unavailable while the AI is replying, while messages are steered or queued, or when the question had files attached. When regeneration starts, the notice offers **Back to original chat**.
+- **Edit and resend** puts your original message in the composer so you can change it. Add attachments again. Before sending, tap **Back to original chat** on the notice to cancel. The notice goes after about four seconds; after that, open the original from the chat list. Sending the edit adds a version and keeps the original.
+- Both actions keep all versions under the same chat entry in the native UI. Tap **Previous reply version** or **Next reply version** below the reply to switch. If there’s an edited version, the buttons are below your message instead. Continue chatting from the selected version. Deleting the chat from the list removes only the selected version; the other versions stay. The version index is stored on this device and doesn't sync from other devices.
+- **Branch here** still creates a separate chat and leaves the original as is. The notice has **Back to original chat**; after the notice disappears, you can still find the original in the chat list. Older standalone branches stay separate too.
 
 ## All features
 
@@ -121,7 +121,7 @@ Swipe right to left over the chat and **Shortcuts** slides in from the right; ta
 
 You can turn off **Open with a left swipe**, and under **What it lists** tick what to show and drag to reorder. There's no swipe while the chat list stays open at the side.
 
-With a conversation open, the panel is about that conversation, in two parts, **Info** and **Plugins**: Info has the whole title, workspace, model and host, with the full page a tap away at the top right; Plugins has every plugin panel, switched along its top when there are several. The shortcuts you ticked sit along the bottom. On a phone the header has no model chip, with the status and workspace under the title, and while you type, the composer shows the model and thinking depth at its foot: tap them to change, or use Overview.
+With a conversation open, the panel is about that conversation, in two parts, **Info** and **Plugins**, with the terminal and the full page at the top right. Info leads with the basics: the whole title (tap it to rename), time, steps, changed files, output speed (tokens/sec), context use and tokens spent, each figure opening its tab of chat details; then workspace, model, thinking depth, permissions, plan mode, agent preset, host and DSH version, where model, thinking depth, permissions and plan mode can be changed right there. When the workspace is a GitHub repository and its branch has a pull request, a **PR** row follows the workspace: its state as the icon (green: open, grey: draft, red: closed, the purple merge icon: merged), then its number, how many checks passed and the review (say “#123 · CI 4/5 · Review required”), with a dot for CI (red: something failed, yellow: running, green: all passed). Tap it for Open on GitHub; an open one also lists the failed checks, with the rest folded under “N more” (up to 100), then the review and whether it can merge. A closed or merged PR shows only while the branch’s current commit is in it, so new work on a reused branch name no longer shows that old PR. While the panel is open it refreshes every minute, and right after each turn. Public repositories need no sign-in; for a private one, sign in to GitHub from that row (it asks for the repo scope, and the token stays on the device). Signed out, GitHub allows 60 requests an hour per network, so it refreshes every five minutes. Below, a card for each thing the conversation has: **Progress** (the goal, the to-dos still open), **Background jobs** (background commands such as a dev server, running ones first, then ended ones; tap one for its output) and **Subagents**; a card’s title opens chat details, which also has the list of changed files and the context breakdown. Plugins has every plugin panel, switched along its top when there are several. The shortcuts you ticked sit along the bottom. On a phone the header has no model chip, with the status and workspace under the title, and any background jobs still running; while you type, the composer shows the model and thinking depth at its foot: tap them to change, or use Info.
 
 ## Hardware keyboard
 

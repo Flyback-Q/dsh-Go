@@ -7,8 +7,9 @@
 //                  until they approve, decline, or the code expires
 //   user()         GET api.github.com/user → the account's id and login
 //
-// No scope is requested, so the token can only read the public profile, which
-// is all the Worker checks. Both hosts go through the workshop's no-redirect
+// The workshop asks for no scope, so its token can only read the public
+// profile, which is all the Worker checks; the pull request account asks for
+// `repo` (state/pull_request/). Both hosts go through the workshop's no-redirect
 // transport, one per origin, and no token appears in an error or toString.
 
 import 'dart:convert';
@@ -54,8 +55,8 @@ class GitHubDeviceFlow {
     _api.close();
   }
 
-  Future<GitHubDeviceCode> requestCode(String clientId) async {
-    final m = await _form('/login/device/code', {'client_id': clientId, 'scope': ''});
+  Future<GitHubDeviceCode> requestCode(String clientId, {String scope = ''}) async {
+    final m = await _form('/login/device/code', {'client_id': clientId, 'scope': scope});
     if (const {'incorrect_client_credentials', 'device_flow_disabled'}.contains(m['error'])) {
       workshopInvalid('workshop_account_unconfigured');
     }
@@ -107,6 +108,68 @@ class GitHubDeviceFlow {
       return (id: id, login: login);
     } on Object catch (error) {
       throw workshopTransportError(error);
+    }
+  }
+
+  /// Checks whether the authenticated user has starred [ownerRepo] (`owner/repo`).
+  ///
+  /// GitHub answers `204 No Content` when starred and `404 Not Found` when not;
+  /// even a zero-scope (`scope: ""`) OAuth token can read public star status.
+  /// When `204` confirms the star, a best-effort single-page read with
+  /// `application/vnd.github.star+json` extracts the exact `starred_at` instant.
+  Future<({bool starred, int? starredAtMs})> checkRepoStarred(String token, String ownerRepo) async {
+    try {
+      final response = await _api.request(
+        'GET',
+        githubApiOrigin.resolve('/user/starred/$ownerRepo'),
+        headers: {
+          'authorization': 'Bearer $token',
+          'accept': 'application/vnd.github+json',
+          'x-github-api-version': '2022-11-28',
+        },
+      );
+      await response.discard();
+      if (response.status == 404) return (starred: false, starredAtMs: null);
+      if (response.status == 401) workshopInvalid('workshop_account_auth_invalid');
+      if (response.status != 204) workshopInvalid('workshop_account_unavailable');
+      final starredAtMs = await _tryReadStarredAt(token, ownerRepo);
+      return (starred: true, starredAtMs: starredAtMs);
+    } on Object catch (error) {
+      throw workshopTransportError(error);
+    }
+  }
+
+  Future<int?> _tryReadStarredAt(String token, String ownerRepo) async {
+    try {
+      final response = await _api.request(
+        'GET',
+        githubApiOrigin.resolve('/user/starred?per_page=50&sort=created&direction=desc'),
+        headers: {
+          'authorization': 'Bearer $token',
+          'accept': 'application/vnd.github.star+json',
+          'x-github-api-version': '2022-11-28',
+        },
+      );
+      if (response.status != 200) {
+        await response.discard();
+        return null;
+      }
+      final decoded = await workshopResponseJson(response, maxBytes: 512 * 1024);
+      if (decoded is! List) return null;
+      final target = ownerRepo.toLowerCase();
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final repo = item['repo'];
+        final fullName = repo is Map ? repo['full_name'] : null;
+        final starredAt = item['starred_at'];
+        if (fullName is String && fullName.toLowerCase() == target && starredAt is String) {
+          final parsed = DateTime.tryParse(starredAt);
+          if (parsed != null) return parsed.toUtc().millisecondsSinceEpoch;
+        }
+      }
+      return null;
+    } on Object {
+      return null;
     }
   }
 

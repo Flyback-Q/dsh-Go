@@ -60,6 +60,56 @@ void main() {
       expect((LauncherEntry.parse({'kind': 'chat', 'sessionId': 's2'}) as OpenChatEntry).host, HostRef.local);
     });
 
+    test("a companion phone task's way back is her room or the app as it was, never a chat", () {
+      final room = LauncherEntry.parse({'kind': 'chat', 'sessionId': 'companion:room:t1:r1', 'host': HostRef.local.encode()});
+      expect(room, isA<OpenCompanionEntry>().having((e) => e.room, 'room', isTrue));
+      final floating = LauncherEntry.parse({'kind': 'chat', 'sessionId': 'companion:floating:t1:r1'});
+      expect(floating, isA<OpenCompanionEntry>().having((e) => e.room, 'room', isFalse));
+    });
+
+    test("her full-mode session's way back is her room too; other chats stay chats", () {
+      bool hers(HostRef host, String id) => host == HostRef.local && id == 's-hers';
+      const local = HostRef.local;
+      final back = LauncherEntry.parse({'kind': 'chat', 'sessionId': 's-hers'})!.forCompanion(hers, active: local);
+      expect(back, isA<OpenCompanionEntry>().having((e) => e.room, 'room', isTrue));
+      final other = LauncherEntry.parse({'kind': 'chat', 'sessionId': 's-other'})!.forCompanion(hers, active: local);
+      expect(other, isA<OpenChatEntry>().having((e) => e.sessionId, 'sessionId', 's-other'));
+      final elsewhere = LauncherEntry.parse({
+        'kind': 'chat',
+        'sessionId': 's-hers',
+        'host': const HostRef.ssh('box').encode(),
+      })!.forCompanion(hers, active: local);
+      expect(elsewhere, isA<OpenChatEntry>());
+      expect(LauncherEntry.parse({'kind': 'new'})!.forCompanion(hers, active: local), isA<NewChatEntry>());
+    });
+
+    test("her session on a host that isn't the active one opens as its chat there, not this host's room", () {
+      bool hers(HostRef host, String id) => id == 's-hers';
+      const box = HostRef.ssh('box');
+      final entry = LauncherEntry.parse({'kind': 'chat', 'sessionId': 's-hers', 'host': box.encode()})!;
+      expect(
+        entry.forCompanion(hers, active: HostRef.local),
+        isA<OpenChatEntry>().having((e) => e.host, 'host', box),
+      );
+      expect(entry.forCompanion(hers, active: box), isA<OpenCompanionEntry>());
+    });
+
+    test('a local draft tap carries its exact draft without changing companion routing', () {
+      const id = '22222222-2222-4222-8222-222222222222';
+      LauncherEntry? tap(String session, Object? value, {HostRef? host}) => LauncherEntry.parse({
+        'kind': 'chat', 'sessionId': session, 'draftId': value, if (host != null) 'host': host.encode(),
+      });
+      final entry = tap('reading', id) as OpenChatEntry;
+      expect((entry.host, entry.sessionId, entry.draftId), (HostRef.local, 'reading', id));
+      expect((tap('reading', id, host: HostRef.local) as OpenChatEntry).draftId, id);
+      expect(tap('reading', 'broken'), isNull);
+      expect(tap('reading', 4), isNull);
+      expect(tap('reading', id, host: const HostRef.ssh('box')), isNull);
+      expect(tap('companion:room:1:x', id), isA<OpenCompanionEntry>());
+      expect(entry.forCompanion((_, session) => session == 'reading', active: HostRef.local), isA<OpenCompanionEntry>());
+      expect((LauncherEntry.parse({'kind': 'chat', 'sessionId': 'reading'}) as OpenChatEntry).draftId, isNull);
+    });
+
     test('a pet screenshot carries only its private cache path', () {
       final entry = LauncherEntry.parse({'kind': 'screenshot', 'path': '/cache/pet-screenshots/slot/screen.png'});
       expect(entry, isA<ScreenshotEntry>());

@@ -12,8 +12,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../share_code/conversation_share.dart' show DecodedConversation, maxConversationFileBytes;
 import '../common/app_dialog.dart';
@@ -312,7 +312,7 @@ class _FileTile extends StatelessWidget {
 /// ‹ 链接
 /// (  7 天  (( 30 天 ))  永久  )
 /// 🔒 端到端加密，服务器看不到内容
-/// ┌ 🔗 go.dshtui.com/c/a1B2c3D4e5 · 11 月 24 日到期 ┐
+/// ┌ 🔗 go.chimneys.ai/c/a1B2c3D4e5 · 11 月 24 日到期 ┐
 /// (复制链接) (二维码) (分享) (停止分享)       or  [ 生成链接 ]
 ///               我的分享链接
 /// ```
@@ -344,7 +344,7 @@ class _ShareLinkPageState extends State<ShareLinkPage> {
   }
 
   Future<void> _copy() async {
-    HapticFeedback.lightImpact();
+    Feel.tap();
     await _model.copyLink();
     if (!mounted) return;
     setState(() => _copied = true);
@@ -383,7 +383,10 @@ class _ShareLinkPageState extends State<ShareLinkPage> {
         ],
       ),
     );
-    if (ok == true) await model.stopLink();
+    if (ok != true) return;
+    // The page is taken down, as a delete on 我的分享 does.
+    Feel.thud();
+    await model.stopLink();
   }
 
   @override

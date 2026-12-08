@@ -107,6 +107,12 @@ class LocalWorkshopPackages implements WorkshopPackages {
         }
         result.add(WorkshopInstalled(localId: 'companion', receipt: character));
       }
+      // The others on her shelf are installed too, each under her own key.
+      for (final entry in await companion.roster()) {
+        if (!entry.active && entry.workshop?.kind == 'companion') {
+          result.add(WorkshopInstalled(localId: '$_shelvedCompanion${entry.key}', receipt: entry.workshop!));
+        }
+      }
     } on WorkshopException catch (error) {
       result.add(WorkshopInstallationIssue(localId: 'companion', issue: workshopLocalError(error).code));
     } on FileSystemException catch (error) {
@@ -117,7 +123,13 @@ class LocalWorkshopPackages implements WorkshopPackages {
     return result;
   }
   @override
-  Future<int> copyOverhead(String kind) async => kind == 'companion' ? await companion.runtimeBytes() : 0;
+  Future<int> copyOverhead(String kind) async {
+    if (kind != 'companion') return 0;
+    final bytes = await companion.runtimeBytes();
+    // Workshop characters bring no runtime; a bundled pack can supply the first one.
+    if (bytes == 0 && !await hasBundledCompanionPack()) workshopInvalid('workshop_runtime_missing');
+    return bytes;
+  }
 
   @override
   Future<WorkshopInstalled> install(File archive, WorkshopReceipt receipt, {required bool replaceExisting}) async {
@@ -126,7 +138,25 @@ class LocalWorkshopPackages implements WorkshopPackages {
         final result = await pets.install(archive, workshop: receipt, replaceExisting: replaceExisting);
         return WorkshopInstalled(localId: result.id, receipt: receipt);
       case 'companion':
-        await companion.install(archive.path, workshop: receipt, replaceExisting: replaceExisting);
+        try {
+          await companion.install(archive.path, workshop: receipt, replaceExisting: replaceExisting);
+        } on CompanionPackException catch (error) {
+          // Her first companion on this phone: a pack from the Workshop carries
+          // no runtime, so the one inside the app goes in first, as a file
+          // import does (she then waits on the shelf).
+          if (error.problem != CompanionPackProblem.noRuntime) rethrow;
+          final bundled = await loadBundledCompanionPack();
+          if (bundled == null) rethrow;
+          final stamp = DateTime.now().microsecondsSinceEpoch;
+          final runtime = File('${companion.root.parent.path}/companion-runtime-$stamp.zip');
+          try {
+            await runtime.writeAsBytes(bundled, flush: true);
+            await companion.installBundled(runtime.path);
+          } finally {
+            if (await runtime.exists()) await runtime.delete();
+          }
+          await companion.install(archive.path, workshop: receipt, replaceExisting: replaceExisting);
+        }
         return WorkshopInstalled(localId: 'companion', receipt: receipt);
       case 'theme':
         final themeLib = themes;
@@ -140,6 +170,8 @@ class LocalWorkshopPackages implements WorkshopPackages {
   Future<void> remove(WorkshopInstalled installed) async {
     switch (installed.receipt.kind) {
       case 'pet': await pets.remove(installed.localId, expectedWorkshop: installed.receipt);
+      case 'companion' when installed.localId.startsWith(_shelvedCompanion):
+        await companion.removeShelved(installed.localId.substring(_shelvedCompanion.length));
       case 'companion': await companion.remove(expectedWorkshop: installed.receipt);
       case 'theme':
         final themeLib = themes;
@@ -211,7 +243,7 @@ class WorkshopRepository {
     return installed.map((item) {
       if (item is! WorkshopInstalled) return WorkshopInstalledState(installed: item, unavailable: item.issue);
       final receipt = item.receipt;
-      if (receipt.origin != client.origin) return WorkshopInstalledState(installed: item, unavailable: 'workshop_other_origin');
+      if (!receipt.matchesOrigin(client.origin)) return WorkshopInstalledState(installed: item, unavailable: 'workshop_other_origin');
       final entry = catalog.find(receipt.kind, receipt.id);
       final withdrawn = catalog.blocked(receipt.kind, receipt.id, receipt.version);
       if (receipt.kind == 'companion' && !catalog.features.companion) {
@@ -230,7 +262,7 @@ class WorkshopRepository {
 
   WorkshopItemState _state(WorkshopCatalog catalog, WorkshopEntry entry, List<WorkshopLocalEntry> installed) {
     final meta = entry.metadata;
-    final old = installed.whereType<WorkshopInstalled>().where((item) => item.receipt.origin == client.origin && item.receipt.identity == meta.identity).firstOrNull;
+    final old = installed.whereType<WorkshopInstalled>().where((item) => item.receipt.matchesOrigin(client.origin) && item.receipt.identity == meta.identity).firstOrNull;
     var unavailable = catalog.unavailable(entry, appVersion);
     var update = false;
     if (old != null) {
@@ -279,8 +311,8 @@ class WorkshopRepository {
     void cancelled() { if (cancel?.isCancelled ?? false) workshopInvalid('workshop_cancelled'); }
     cancelled();
     final entry = await _current(requested), meta = entry.metadata;
-    await _keepDownload(meta.sha256);
     final overhead = await packages.copyOverhead(meta.kind);
+    await _keepDownload(meta.sha256);
     // Existing bytes already consume disk; this deliberately reserves a full
     // new ZIP, a full staging tree and a little metadata/journal headroom.
     final installSpace = workshopExpandedBytes + overhead + 4 * 1024 * 1024;
@@ -559,3 +591,6 @@ class _WorkshopDownloadHttp implements UpdateHttp {
     return UpdateHttpResponse(status: response.status, headers: response.headers, contentLength: response.contentLength, body: bounded);
   }
 }
+
+/// The local id of a companion waiting on the shelf: this, then her key.
+const _shelvedCompanion = 'companion@';

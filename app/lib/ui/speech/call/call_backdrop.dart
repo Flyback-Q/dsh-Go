@@ -9,13 +9,13 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../companion/companion_float.dart';
 import '../../../companion/companion_pack.dart';
 import '../../../companion/companion_state.dart';
+import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../speech/speech_audio.dart';
 import '../../../speech/speech_settings.dart';
@@ -320,6 +320,21 @@ class _BackdropChooserState extends ConsumerState<_BackdropChooser> {
               l10n.speechCallPauseHint,
               style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
             ),
+            const SizedBox(height: 16),
+            SheetGroup(
+              margin: EdgeInsets.zero,
+              children: [
+                SettingsSwitchTile(
+                  key: const ValueKey('call-background'),
+                  title: l10n.speechCallBackground,
+                  subtitle: l10n.speechCallBackgroundHint,
+                  value: settings.background,
+                  onChanged: (on) => unawaited(
+                    ref.read(callSettingsProvider.notifier).edit((saved) => saved.copyWith(background: on)),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 20),
             Text(l10n.speechCallSpeechSection, style: theme.textTheme.titleSmall),
             const SizedBox(height: 6),
@@ -390,7 +405,7 @@ class _Card extends StatelessWidget {
         onTap: onTap == null
             ? null
             : () {
-                HapticFeedback.selectionClick();
+                Feel.tick();
                 onTap!();
               },
         child: AnimatedOpacity(

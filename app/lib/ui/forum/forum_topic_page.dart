@@ -15,6 +15,7 @@ import '../../forum/forum_state.dart';
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
+import '../common/fluid_bits.dart';
 import '../common/list_page_row.dart';
 import '../common/page_hero.dart';
 import '../shell/page_frame.dart';
@@ -199,6 +200,7 @@ class _ForumTopicPageState extends ConsumerState<ForumTopicPage> {
     final l10n = context.l10n;
     final async = ref.watch(forumTopicProvider(widget.topicId));
     final detail = async.value;
+    final hasMore = detail?.hasMore ?? false;
     final site = ref.watch(forumSiteProvider).value;
     final signedIn = ref.watch(forumAuthProvider.select((s) => s.signedIn));
     ref.listen(forumTopicProvider(widget.topicId), (_, next) {
@@ -282,9 +284,9 @@ class _ForumTopicPageState extends ConsumerState<ForumTopicPage> {
           },
         ),
         SliverToBoxAdapter(
-          child: detail.hasMore || _loadingMore || _moreError != null
+          child: hasMore || _loadingMore || _moreError != null
               ? ForumListFooter(
-                  loading: _loadingMore || detail.hasMore && _moreError == null,
+                  loading: _loadingMore || hasMore && _moreError == null,
                   error: _moreError,
                   onRetry: _loadMore,
                 )
@@ -296,7 +298,7 @@ class _ForumTopicPageState extends ConsumerState<ForumTopicPage> {
 
     final page = NotificationListener<ScrollUpdateNotification>(
       onNotification: (n) {
-        if (detail != null && n.metrics.extentAfter < 900 && _moreError == null && !_loadingMore && detail.hasMore) {
+        if (hasMore && n.metrics.extentAfter < 900 && _moreError == null && !_loadingMore) {
           unawaited(_loadMore());
         }
         return false;
@@ -474,6 +476,7 @@ class ForumPostTile extends StatelessWidget {
             children: [
               _PostAction(
                 icon: post.liked ? AppIcons.postLikeActive : AppIcons.postLike,
+                active: post.liked,
                 label: post.likeCount > 0 ? forumCount(post.likeCount) : null,
                 tooltip: post.liked ? l10n.remoteForumUnlike : l10n.remoteForumLike,
                 color: post.liked ? colors.danger : null,
@@ -482,6 +485,7 @@ class ForumPostTile extends StatelessWidget {
               _PostAction(icon: AppIcons.reply, tooltip: l10n.commonReply, onTap: onReply),
               _PostAction(
                 icon: post.bookmarked ? AppIcons.bookmarkActive : AppIcons.bookmark,
+                active: post.bookmarked,
                 tooltip: post.bookmarked ? l10n.remoteForumRemoveBookmark : l10n.remoteForumBookmark,
                 onTap: onBookmark,
               ),
@@ -496,10 +500,18 @@ class ForumPostTile extends StatelessWidget {
 
 /// A 36 tall icon key (with an optional count) under a post.
 class _PostAction extends StatelessWidget {
-  const _PostAction({required this.icon, required this.tooltip, this.label, this.color, this.onTap});
+  const _PostAction({
+    required this.icon,
+    required this.tooltip,
+    this.active,
+    this.label,
+    this.color,
+    this.onTap,
+  });
 
   final IconData icon;
   final String tooltip;
+  final bool? active;
   final String? label;
   final Color? color;
   final VoidCallback? onTap;
@@ -509,6 +521,7 @@ class _PostAction extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final tint = onTap == null ? colors.textDisabled : (color ?? colors.textTertiary);
+    final glyph = Icon(icon, size: 18, color: tint);
     return Tooltip(
       message: tooltip,
       child: InkWell(
@@ -522,7 +535,7 @@ class _PostAction extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 18, color: tint),
+                if (active case final isActive?) BounceToggleIcon(active: isActive, child: glyph) else glyph,
                 if (label case final label?) ...[
                   const SizedBox(width: 4),
                   Text(label, style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: tint))),

@@ -9,6 +9,7 @@ install-log-redaction.diff
 piai-anthropic-opus55-thinking.diff
 piai-google-openai-store.diff
 piai-mistral-openai-store.diff
+piai-responses-final-text.diff
 plugin-manager-active-run-guard.diff
 plugin-manager-cancel-tree-confirmation.diff
 preset-legacy-delegation.diff
@@ -135,6 +136,7 @@ zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-instruction-encoding-reuse.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-str-editor-bom.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-sqlite-document-count.diff
 session-cold-unused-fingerprint.diff
+sqlite-highlight-byte-count.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-session-lifecycle-enumeration.diff
 jsonl-materialize-rename.diff
 jsonl-migration-link-fallback.diff
@@ -173,6 +175,7 @@ rrule-weekly-first-period.diff
 rrule-mixed-byday.diff
 input-trigger-source-recovery.diff
 jsonl-frozen-live-event.diff
+jsonl-identical-cold-read.diff
 web-preset-save-freshness.diff
 web-search-key-write-result.diff
 deepseek-attachment-error.diff
@@ -198,6 +201,7 @@ piai-tool-call-id.diff
 piai-bedrock-usage-evidence.diff
 empty-tool-name-replay.diff
 piai-dashscope-system-role.diff
+piai-google-tool-signature.diff
 companion-phone-memory-request.diff
 companion-auxiliary-single-request.diff
 companion-chat-usage-receipts.diff
@@ -214,6 +218,7 @@ companion-find-drafts-files.diff
 companion-read-file-capacity.diff
 companion-compare-output-window.diff
 companion-screen-image.diff
+companion-initial-provider-rejection.diff
 companion-screen-piai-image.diff
 companion-agent-model-call.diff
 office-parent-font-import.diff
@@ -226,6 +231,23 @@ input-recovery.diff
 ohos-client-hmr-idle.diff
 ohos-skill-root-events.diff
 ohos-piai-empty-models.diff
+projection-current-state.diff
+brotli-packed-dictionary.diff
+companion-screen-lines.diff
+companion-screen-lines-rpc.diff
+phone-task-call-run-id.diff
+phone-model-minimum-reasoning.diff
+companion-screen-empty-piai.diff
+piai-anthropic-split-crlf.diff
+phone-task-dispatch-seq.diff
+companion-screen-detail.diff
+companion-screen-line-checkpoint.diff
+piai-partial-openai-usage.diff
+piai-anthropic-initial-rejection.diff
+piai-anthropic-optional-opening-usage.diff
+piai-gemini-usage-snapshots.diff
+piai-responses-completed-disconnect.diff
+piai-anthropic-delta-input.diff
 # HarmonyOS-only overlays (pins.json targetSets.ohos), after the whole common chain.
 ohos-attachment-publication.diff
 ohos-attachment-diagnostic.diff
@@ -263,3 +285,4 @@ ohos-image-codec.diff
 ohos-mcp-start-close.diff
 ohos-jobs-active.diff
 ohos-piai-text-preabort.diff
+ohos-inspector-unavailable.diff

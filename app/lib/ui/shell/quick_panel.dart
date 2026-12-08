@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/quick_panel_state.dart';
+import '../common/pressable.dart';
+import '../session/conversation_overview.dart' show ConversationPanelClose;
 import '../session/conversation_panel.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -38,7 +40,7 @@ extension DrawerDestinationLook on DrawerDestination {
 }
 
 class QuickPanel extends ConsumerWidget {
-  const QuickPanel({super.key, required this.motion, required this.onOpen, this.sessionId});
+  const QuickPanel({super.key, required this.motion, required this.onOpen, this.onClose, this.sessionId});
 
   /// The conversation open behind it: the panel is about that one, the shortcuts become
   /// its foot. Null: just the shortcuts.
@@ -47,6 +49,9 @@ class QuickPanel extends ConsumerWidget {
   /// The panel's 0 → 1 animation, for its glass ([SlidingGlass]).
   final Animation<double> motion;
   final ValueChanged<DrawerDestination> onOpen;
+
+  /// Slides the panel away (it moves out of the way of what it opened in the window).
+  final VoidCallback? onClose;
 
   /// Short labels need less than the drawer's 320.
   static const width = 260.0;
@@ -69,7 +74,10 @@ class QuickPanel extends ConsumerWidget {
       child: SafeArea(
         left: false,
         child: switch (sessionId) {
-          final sessionId? => ConversationPanel(sessionId: sessionId, onOpen: onOpen),
+          final sessionId? => ConversationPanelClose(
+            onClose: onClose,
+            child: ConversationPanel(sessionId: sessionId, onOpen: onOpen),
+          ),
           null => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -125,27 +133,32 @@ class _Row extends StatelessWidget {
       label: label,
       onTap: onTap,
       excludeSemantics: true,
-      child: InkWell(
-        key: ValueKey('quick-panel-${destination.name}'),
-        onTap: onTap,
-        customBorder: Squircle.border(AppShape.md),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Row(
-              children: [
-                Icon(destination.icon, size: 20, color: theme.colorScheme.onSurfaceVariant),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyLarge?.copyWith(fontSize: 15, height: 1.4),
+      child: Pressable(
+        scale: 0.985,
+        behavior: HitTestBehavior.translucent,
+        child: InkWell(
+          key: ValueKey('quick-panel-${destination.name}'),
+          onTap: onTap,
+          splashFactory: rowSplash(context),
+          customBorder: Squircle.border(AppShape.md),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                children: [
+                  Icon(destination.icon, size: 20, color: theme.colorScheme.onSurfaceVariant),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyLarge?.copyWith(fontSize: 15, height: 1.4),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

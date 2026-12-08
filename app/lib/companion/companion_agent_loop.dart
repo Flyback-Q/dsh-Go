@@ -112,11 +112,9 @@ Map<String, Object?> _withoutRawEraseFields(Map<String, Object?> result) {
   } on FormatException {
     return result;
   }
-  if (decoded is! Map) return result;
-  const fields = ['pendingRawEraseId', 'rawEraseState', 'rawEraseMessage'];
-  if (!fields.any(decoded.containsKey)) return result;
+  if (decoded is! Map || !const {'pending', 'awaiting'}.contains(decoded['rawEraseState'])) return result;
   final remaining = Map<String, Object?>.from(decoded);
-  for (final field in fields) {
+  for (final field in const ['pendingRawEraseId', 'rawEraseState', 'rawEraseMessage']) {
     remaining.remove(field);
   }
   return {...result, 'content': jsonEncode(remaining)};
@@ -154,9 +152,13 @@ void _retireCompanionAgentExchanges(List<CompanionAgentExchange> exchanges) {
 /// One physical request. Its caller reserves and settles the real receipt;
 /// cancellation always drains the first StreamIterator cancellation future.
 class CompanionAgentModelRequest {
-  CompanionAgentModelRequest(this.id);
+  CompanionAgentModelRequest(this.id, {this.lightModel});
 
   final String id;
+  final String? lightModel;
+
+  /// The Host input already encoded and measured for this request, if any.
+  CompanionAgentInput? hostInput;
   final settled = Completer<void>();
   http.Client? client;
   StreamIterator<String>? stream;
@@ -167,6 +169,7 @@ class CompanionAgentModelRequest {
   bool uncertain = false;
   bool notSentProven = false;
   bool finalized = false;
+  bool emptyResponseCompleted = false;
   String text = '';
 
   Future<CompanionAgentMessage?> read({
@@ -187,6 +190,7 @@ class CompanionAgentModelRequest {
     final iterator = stream = StreamIterator(
       streamCompanionAgentReply(
         client: client,
+        model: lightModel,
         apiKey: apiKey,
         system: system,
         messages: messages,
@@ -221,35 +225,39 @@ class CompanionAgentModelRequest {
   }) async {
     if (!isCurrent()) return null;
     final abort = _hostAbort = DshHttpAbort();
-    final future = client.callCompanionAgent(
-      capability,
-      requestId: id,
-      system: system,
-      messages: messages,
-      tools: [for (final tool in tools) tool.toJson()],
-      maxTokens: maxTokens,
-      abort: abort,
-      onDispatchUncertain: onDispatchUncertain,
-      onSent: onSent,
-      onText: (delta) {
-        if (!isCurrent()) {
-          abort.abort();
-          return;
-        }
-        onText(delta);
-      },
-      onUsage: (usage) {
-        // Late receipts still belong to this captured physical request.
-        onUsage(usage);
-        final view = CompanionUsage.fromReceipt(usage);
-        onUsageSettled?.call(view.telemetry, partial: !view.complete);
-      },
+    // An input that fails to encode settles as notSent, as the call's own failures do.
+    final future = Future.sync(
+      () => client.callCompanionAgent(
+        capability,
+        requestId: id,
+        input:
+            hostInput ??
+            CompanionAgentInput(system: system, messages: messages, tools: [for (final tool in tools) tool.toJson()]),
+        maxTokens: maxTokens,
+        abort: abort,
+        onDispatchUncertain: onDispatchUncertain,
+        onSent: onSent,
+        onText: (delta) {
+          if (!isCurrent()) {
+            abort.abort();
+            return;
+          }
+          onText(delta);
+        },
+        onUsage: (usage) {
+          // Late receipts still belong to this captured physical request.
+          onUsage(usage);
+          final view = CompanionUsage.fromReceipt(usage);
+          onUsageSettled?.call(view.telemetry, partial: !view.complete);
+        },
+      ),
     );
     _hostDrain = future.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     try {
       final result = await future;
       notSentProven = result.dispatched == false;
       if (!isCurrent() || abort.isAborted) return null;
+      emptyResponseCompleted = result.emptyResponseCompleted;
       final message = result.message;
       if (message == null) {
         throw CompanionHostError(
