@@ -214,7 +214,6 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
               value: call.enabled,
               onChanged: (on) => unawaited(calls.edit((saved) => saved.copyWith(enabled: on))),
             ),
-<<<<<<< HEAD
             if (call.enabled) ...[
               SettingsTile(
                 key: const ValueKey('speech-call-backdrop'),
