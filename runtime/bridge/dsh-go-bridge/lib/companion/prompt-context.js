@@ -89,18 +89,21 @@ export function adoptablePhoneSession(session) {
     session.inheritedEventCount === 0 && sequence(session.seq) && typeof session.eventAt === 'function';
 }
 
-export function validatePhoneBinding(value, { allowIfUnowned = false } = {}) {
-  const optional = allowIfUnowned ? ['ifUnowned'] : [];
+export function validatePhoneBinding(value, { rebind = false } = {}) {
+  const optional = rebind ? ['ifUnowned', 'ifOwned'] : [];
   if (!fields(value, ['sessionId', 'archiveId', 'controlRevision', 'historyAfterSeq'], optional) ||
     !contextId(value.sessionId) || !contextId(value.archiveId) ||
     !sequence(value.controlRevision) || !sequence(value.historyAfterSeq) ||
-    (value.ifUnowned !== undefined && typeof value.ifUnowned !== 'boolean')) throw invalid();
+    (value.ifUnowned !== undefined && typeof value.ifUnowned !== 'boolean') ||
+    (value.ifOwned !== undefined && typeof value.ifOwned !== 'boolean') ||
+    (value.ifUnowned === true && value.ifOwned === true)) throw invalid();
   return {
     sessionId: value.sessionId,
     archiveId: value.archiveId,
     controlRevision: value.controlRevision,
     historyAfterSeq: value.historyAfterSeq,
     ...(value.ifUnowned === true ? { ifUnowned: true } : {}),
+    ...(value.ifOwned === true ? { ifOwned: true } : {}),
   };
 }
 
@@ -143,27 +146,75 @@ export function validatePromptContext(value) {
   return out;
 }
 
+const expressionMark = /[\[【]\s*(?:表情|动作|emotion|action)\s*[:：]\s*[^\]】\n]{1,40}?\s*[\]】][ \t]*/gi;
+
+// Dart trims NEXT LINE as well as ECMAScript whitespace. Match each edge run once.
+const screenPadding = /^[\s\u0085]+|(?<![\s\u0085])[\s\u0085]+$/g;
+
+function screenWords(text) {
+  for (;;) {
+    const words = text.replace(expressionMark, '').replace(screenPadding, '').replaceAll('\0', '');
+    if (words === text) return /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(words) ? words : '';
+    text = words;
+  }
+}
+
+export function hasScreenWords(text) { return screenWords(text) !== ''; }
+
+export function legacyScreenDirection(message) {
+  return message.role === 'assistant' && message.id?.startsWith('screen:') && message.content.length === 1
+    && message.content[0].type === 'text' && !hasScreenWords(message.content[0].text);
+}
+
 // Match metadata to the assistant lines actually selected for this request.
 // The stored speech and Session events keep their original content.
 function withScreenDetails(session, options) {
-  const wanted = new Set(options.messages.filter(message =>
-    message.role === 'assistant' && message.id?.startsWith('screen:')).map(message => message.id));
-  if (!wanted.size) return options;
-  const notes = new Map();
+  const screen = options.messages.filter(message => message.role === 'assistant' && message.id?.startsWith('screen:'));
+  if (!screen.length) return options;
+  // Screen writes carry one text block. A prepared request may already have
+  // a detail block after it; match the original words to the actual receipt.
+  const wanted = new Map();
+  for (const message of screen) {
+    if (!wanted.has(message.id)) wanted.set(message.id, new Set());
+    wanted.get(message.id).add(message);
+  }
+  const receipts = new Map();
   for (let seq = session.seq - 1; seq >= 0 && wanted.size; seq--) {
     const event = session.eventAt(seq);
-    if (event?.type !== 'assistant/message' || !wanted.delete(event.data.message.id)) continue;
-    const { saw, saidAtUtc } = event.data;
-    if (typeof saw === 'string' && saw.trim()) notes.set(event.data.message.id,
-      `<companion_context>${contextJson({ type: 'screen_utterance', saw, said_at_utc: saidAtUtc })}</companion_context>`);
+    if (event?.type !== 'assistant/message') continue;
+    const original = event.data.message, matches = wanted.get(original.id);
+    if (!matches) continue;
+    for (const message of matches) {
+      if (message.content[0]?.text !== original.content[0]?.text) continue;
+      receipts.set(message, event.data);
+      matches.delete(message);
+    }
+    if (!matches.size) wanted.delete(original.id);
   }
-  let changed = false;
-  const messages = options.messages.map(message => {
-    const note = notes.get(message.id);
-    if (!note || message.content.some(part => part.type === 'text' && part.text === note)) return message;
+  const legacy = message => legacyScreenDirection(receipts.get(message)?.message ?? message);
+  const spoken = new Set(screen.filter(message => !legacy(message)).map(message => message.id));
+  // Do not introduce a corrected message when it was absent from this request.
+  const selected = options.messages.filter(message => !spoken.has(message.id) || !legacy(message));
+  let changed = selected.length !== options.messages.length;
+  const messages = selected.map(message => {
+    const receipt = receipts.get(message);
+    if (!receipt) return message;
+    let content = message.content;
+    const first = content[0];
+    if (first?.type === 'text' && Number.isSafeInteger(receipt.saidAtUtc)) {
+      const words = screenWords(first.text);
+      if (words && words !== first.text) content = [Object.freeze({ ...first, text: words }), ...content.slice(1)];
+    }
+    if (typeof receipt.saw === 'string' && receipt.saw.trim()) {
+      const note = `<companion_context>${contextJson({ type: 'screen_utterance', saw: receipt.saw,
+        said_at_utc: receipt.saidAtUtc })}</companion_context>`;
+      if (!content.some(part => part.type === 'text' && part.text === note)) {
+        content = [...content, Object.freeze({ type: 'text', text: note })];
+      }
+    }
+    if (content === message.content) return message;
     changed = true;
-    return Object.freeze({ ...message,
-      content: Object.freeze([...message.content, Object.freeze({ type: 'text', text: note })]) });
+    return Object.freeze({ ...message, content: Object.freeze(content) });
   });
   return changed ? Object.freeze({ ...options, messages: Object.freeze(messages) }) : options;
 }
@@ -251,12 +302,15 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
         pending: new Map(), parked: new Map(), receipts: new Map(), seen: new Set(),
         turn: undefined, events: [], memories: [], memoryEpoch: 0, memoryDisabled: false,
         currentMemoryEpoch: 0, lastHumanAt: undefined, idleMinutes: undefined,
+        humanHistorySeq: agent.session.seq ?? 0, humanHistoryAt: undefined,
         phone: undefined, phoneStale: false, phoneAbort: undefined, activeInput: undefined,
         usageRequests: new Set() };
-      for (let seq = (agent.session.seq ?? 0) - 1; seq >= 0; seq--) {
+      let latestHuman = false;
+      for (let seq = value.humanHistorySeq - 1; seq >= 0; seq--) {
         const event = agent.session.eventAt(seq);
-        if (event?.type === 'user/message' && owner(event.data) && time(event.time)) {
-          value.lastHumanAt = event.time; break;
+        if (event?.type === 'user/message' && owner(event.data)) {
+          if (!latestHuman) { value.humanHistoryAt = event.time; latestHuman = true; }
+          if (time(event.time)) { value.lastHumanAt = event.time; break; }
         }
       }
       sessions.set(agent.id, value);
@@ -326,7 +380,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
   }
   const samePhone = (a, b) => a != null && b != null && a.archiveId === b.archiveId &&
     a.controlRevision === b.controlRevision && a.historyAfterSeq === b.historyAfterSeq;
-  function preparePhone(current, phone, { strictPersistence = false, adopt = false, ifUnowned = false } = {}) {
+  function preparePhone(current, phone, { strictPersistence = false, adopt = false, ifUnowned = false, ifOwned = false } = {}) {
     if (!phoneSupported(current.agent)) {
       throw new CompanionError(409, 'phone-memory-unsupported', 'This engine does not support request-only phone memory');
     }
@@ -346,6 +400,15 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
         // another phone's explicit rebind or another generation.
         if (current.phone && !samePhone(current.phone, ownership)) throw stalePhone();
         if (persisted && !samePhone(persisted, ownership)) throw stalePhone();
+      }
+      if (ifOwned) {
+        // A room carried to its phone's newer control revision stays with the
+        // phone and history cutoff that hold it. Another phone's explicit
+        // rebind, or a moved cutoff, is never reversed or absorbed this way.
+        const owner = current.phone ?? persisted;
+        if (!owner || owner.archiveId !== phone.archiveId || owner.historyAfterSeq !== phone.historyAfterSeq) {
+          throw stalePhone();
+        }
       }
       const known = phoneArchives.get(phone.archiveId);
       if (olderPhone(phone, known)) throw stalePhone();
@@ -405,6 +468,25 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     info(agent) { at(); return describe(open(agent)); },
     profile(agent) { return lookup(agent)?.profile; },
     captureMemory: capture,
+    latestHumanAt(agent) {
+      available();
+      // The route captured this slot before awaiting its query. A late query
+      // must not reopen a retired slot before prepare validates its ticket.
+      const current = lookup(agent);
+      if (!current) throw changed();
+      const session = current.session, end = session.seq;
+      // A Session only appends. Replacement identities open a fresh slot.
+      // Preserve the last owner by sequence, even when wall time goes back;
+      // prepare still decides how that observation updates its live baseline.
+      for (let seq = end - 1; seq >= current.humanHistorySeq; seq--) {
+        const event = session.eventAt(seq);
+        if (event?.type === 'user/message' && owner(event.data)) {
+          current.humanHistoryAt = event.time; break;
+        }
+      }
+      current.humanHistorySeq = end;
+      return current.humanHistoryAt;
+    },
     // A newly opened room can speak before its first user request. Establish
     // only phone ownership; no profile, pending lease, receipt or usage entry.
     bindPhone(agent, input) {
@@ -418,11 +500,13 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     // Explicitly adopt an existing companion-full session into the current
     // phone archive, persisting v2 ownership so it survives restarts.
     rebindPhone(agent, input) {
-      const value = validatePhoneBinding(input, { allowIfUnowned: true });
+      const value = validatePhoneBinding(input, { rebind: true });
       at();
       if (value.sessionId !== agent.id) throw changed();
       const current = open(agent);
-      preparePhone(current, value, { strictPersistence: true, adopt: true, ifUnowned: value.ifUnowned === true });
+      preparePhone(current, value, {
+        strictPersistence: true, adopt: true, ifUnowned: value.ifUnowned === true, ifOwned: value.ifOwned === true,
+      });
       return { sessionId: agent.id, ...current.phone };
     },
     async flushPhone(agent, { bestEffort = false, expected } = {}) {

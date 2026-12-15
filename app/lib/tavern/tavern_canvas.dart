@@ -1,4 +1,4 @@
-// 整页画布 (docs/design/roleplay-ui.md §3, roleplay-compat.md §6.3; the
+// 整页画布 (docs/design/roleplay.md; the
 // roadmap's level 2): the whole story in one web page, its DOM built the way
 // SillyTavern builds it (#chat > .mes[mesid] > .mes_block > .mes_text), so a
 // card's CSS that reaches across messages (#chat .mes …) takes, and ST's own
@@ -499,6 +499,7 @@ $preload
   }
 $tavernOffscreenJs
 $tavernScopeJs
+  dshWatchStyles(chat);
   var sight=dshOffscreen();
   // 省电渲染: each newly drawn piece's styles calmed.
   var lowPower=$lowPower,webKitTextZoom=$webKitTextZoom;
@@ -506,7 +507,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
   function nearBottom(){return window.innerHeight+window.scrollY>=document.body.scrollHeight-80;}
   function toBottom(){
     if(waitingForHeight)return;
-    window.scrollTo({top:document.body.scrollHeight,behavior:'instant'});streamY=window.scrollY;
+    window.scrollTo({top:document.body.scrollHeight,behavior:'instant'});
   }
   // The renderer cannot be queried after it dies. Keep one floor and its
   // offset in Flutter while reading back; a scroll burst sends its latest
@@ -660,20 +661,9 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
     block.appendChild(name);block.appendChild(text);m.appendChild(block);
     return m;
   }
-  var stream=null,writing=false,followStream=false,streamSize=null,streamY=0;
-  function streamScrolled(){
-    // A scroll event can arrive after another layout. A viewport still at
-    // the position we set is following even if the bottom has since moved.
-    if(window.scrollY===streamY)return;
-    streamY=window.scrollY;followStream=nearBottom();
-  }
-  // Resize notifications run after layout. Only a growing row that the
-  // reader is following moves the viewport; a stable preview does no work.
-  function followReply(){if(stream){streamScrolled();if(followStream)toBottom();}}
+  var stream=null,writing=false;
   function clearStream(){
     if(!stream)return;
-    if(streamSize)streamSize.disconnect();
-    window.removeEventListener('scroll',streamScrolled);
     stream.remove();stream=null;
   }
   // What a screen reader is told without moving there (#dsh-live): emptied
@@ -690,7 +680,8 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
   function ask(method,params){
     return new Promise(function(ok,no){
       var id=++callSeq;calls[id]={ok:ok,no:no};
-      post({type:'call',id:id,method:method,params:params===undefined?{}:params});
+      try{post({type:'call',id:id,method:method,params:params===undefined?{}:params});}
+      catch(e){delete calls[id];throw e;}
     });
   }
   function call(method,params){
@@ -732,7 +723,9 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
           list[change[0]]=e;
         });
       }
-      var stay=nearBottom()||!chat.firstChild;
+      // Replacing a draft is still part of writing it. Even within the
+      // bottom threshold the reader may be partway through the reply.
+      var stay=!writing&&(nearBottom()||!chat.firstChild);
       var anchor=stay&&!(older&&older.disabled)?null:readingAnchor();
       clearStream();
       var replied=writing;writing=false;
@@ -792,18 +785,22 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
       if(html===null){clearStream();return;}
       writing=true;
       if(!stream){
-        streamY=window.scrollY;followStream=nearBottom();
         stream=mes({mesid:chat.children.length,node:'',name:name,html:'',user:false,system:false});
         stream._preview='';stream.dataset.streaming='1';stream.setAttribute('aria-busy','true');chat.appendChild(stream);
-        window.addEventListener('scroll',streamScrolled,{passive:true});
-        if(window.ResizeObserver){if(!streamSize)streamSize=new ResizeObserver(followReply);streamSize.observe(stream);}
       }
       else if(stream.getAttribute('ch_name')!==(name||'')){stream.setAttribute('ch_name',name||'');stream.setAttribute('aria-label',name||'');stream.querySelector('.name_text').textContent=name||'';}
       if(stream._preview!==html){
         stream._preview=html;
-        stream.querySelector('.mes_text').innerHTML=html;
+        var box=stream._mesText||(stream._mesText=stream.querySelector('.mes_text'));
+        if(box){
+          // Plain streaming markdown needs no dshCalm full-DOM rescan; clear
+          // after MutationObserver's microtask so later script mutations scan.
+          var plain=!/<\\s*(?:style|link)\\b|\\bstyle\\s*=|blur|backdrop|infinite/i.test(html);
+          box._dshCalmSkip=plain;
+          box.innerHTML=html;
+          if(plain)Promise.resolve().then(function(){box._dshCalmSkip=false;});
+        }
       }
-      if(!streamSize&&followStream)requestAnimationFrame(followReply);
     }
   };
 $tavernFontStylesJs
@@ -815,7 +812,12 @@ $tavernPrepareFontStylesJs
   // write reads back at once, then settles to what the engine kept, or back
   // to that if it was refused; only the latest write to a scope counts.
   var vars={},msgs=[],loading=null;
-  function clone(v){return v===undefined?undefined:JSON.parse(JSON.stringify(v));}
+  function clone(v){
+    if(v===null||v===undefined||typeof v==='string'||typeof v==='boolean')return v;
+    // JSON turns negative zero into zero and non-finite numbers into null.
+    if(typeof v==='number')return Number.isFinite(v)?v||0:null;
+    return JSON.parse(JSON.stringify(v));
+  }
   function slot(o){
     var type=(o&&o.type)||'chat';
     if(type==='message'){
@@ -1178,12 +1180,38 @@ $tavernPrepareFontStylesJs
   // variables), fresh from this page's copy at each reading; getContext();
   // the chat's id; its events and the preset in use (tavernCanvasHostJs).
   // The rest of ST's interface is not here, rather than faked.
+  function emptyStObject(value){
+    if(!value||typeof value!=='object'||Array.isArray(value))return false;
+    for(var key in value)return false;
+    return true;
+  }
   function stMessage(x){
     var ss=x.swipes&&x.swipes.length?x.swipes:null;
-    var out={name:x.name,is_user:x.role==='user',is_system:!!x.hidden,mes:x.message,extra:x.extra||{},
-      swipe_id:x.swipeId||0,variables:ss?ss.map(function(s){return s.data||{};}):[x.data||{}]};
-    if(ss)out.swipes=ss.map(function(s){return s.text;});
-    return clone(out);
+    var body=x.message,isText=typeof body==='string';
+    var vars=ss?ss.map(function(s){return s.data||{};}):[x.data||{}];
+    var swipeId=x.swipeId||0,extra=x.extra||{};
+    if(typeof x.name==='string'&&isText&&Number.isSafeInteger(swipeId)&&emptyStObject(extra)){
+      var i=0;
+      while(i<vars.length&&emptyStObject(vars[i])&&(!ss||typeof (ss[i]&&ss[i].text)==='string'))i++;
+      if(i===vars.length){
+        var emptyVars=[];
+        for(i=0;i<vars.length;i++)emptyVars.push({});
+        var fast={name:x.name,is_user:x.role==='user',is_system:!!x.hidden,mes:body,extra:{},
+          swipe_id:swipeId,variables:emptyVars};
+        if(ss)fast.swipes=ss.map(function(s){return s.text;});
+        return fast;
+      }
+    }
+    // Keep long immutable texts out of the JSON copy of the mutable fields.
+    var out=clone({name:x.name,is_user:x.role==='user',is_system:!!x.hidden,mes:isText?'':body,extra:extra,
+      swipe_id:swipeId,variables:vars});
+    if(isText)out.mes=body;
+    if(ss)out.swipes=Array.from(ss,function(s){
+      var text=s&&s.text;
+      // Unusual wire values keep JSON array semantics, including a missing text becoming null.
+      return typeof text==='string'?text:clone([text])[0];
+    });
+    return out;
   }
   var SillyTavern={
     getContext:function(){return SillyTavern;},
@@ -1360,7 +1388,7 @@ $tavernPrepareFontStylesJs
       var now={};
       ['bgm','ambient'].forEach(function(t){
         var c=channel(t),n=getCurrentAudio(t);
-        now[t]={title:n.title,playing:n.playing,tracks:c.list.length,settings:clone(c.settings)};
+        now[t]={title:n.title,playing:n.playing,hasCurrent:!!n.src,tracks:c.list.length,settings:clone(c.settings)};
       });
       post({type:'audioNow',now:now});
     },0);
@@ -1718,6 +1746,10 @@ $tavernPrepareFontStylesJs
         if(mvu)ack.mvu=mvu;
         post(ack);
       });
+    }).catch(function(e){
+      var at=watching.indexOf(w);if(at>=0)watching.splice(at,1);
+      post({type:'ack',eventId:d.eventId,status:'failed',
+        issues:[{code:'hookFailure',message:String(e&&e.message||e)}]});
     });
   }
   // What scripts are handed is a Promise that notes whether anyone looked at
@@ -1730,7 +1762,7 @@ $tavernPrepareFontStylesJs
     var entry={seen:false,failed:null,done:null};
     var out=new Watched(function(ok,no){p.then(ok,no);});
     out.w=entry;
-    entry.done=Promise.prototype.then.call(out,null,function(e){entry.failed=e||new Error('failed');});
+    entry.done=Promise.prototype.then.call(out,function(){},function(e){entry.failed=e||new Error('failed');});
     watching.forEach(function(w){w.entries.push(entry);});
     return out;
   }
@@ -1810,6 +1842,8 @@ $tavernPrepareFontStylesJs
       });
       if(error)answer({status:'failed',message:String(error&&error.message||error),issues:issues});
       else answer({status:'completed',value:typeof value==='boolean'?value:null,issues:issues});
+    }).catch(function(e){
+      answer({status:'failed',message:String(e&&e.message||e),issues:[]});
     });
   }
   // Asking the model (酒馆助手's 请求生成 page): generate(config) and
@@ -1982,7 +2016,7 @@ $tavernPrepareFontStylesJs
   },function(el){var x=roll(el);return ['group',named([x.title,x.score,x.label])];});
   define('dsh-notice',':host{text-align:center;font-size:.85em;color:var(--dsh-muted);}',function(){return '<slot></slot>';},function(){return ['note',null];});
   define('dsh-game',':host{text-align:center;font-size:.85em;color:var(--dsh-muted);}',function(){return '<span aria-hidden="true">▷ </span>'+esc(L.game);},function(){return ['note',null];});
-  // The chat's scripts (酒馆助手's, docs/design/roleplay-compat.md §8.3: the
+  // The chat's scripts (酒馆助手's, docs/design/roleplay.md: the
   // global library's, the current preset's, the card's), as the app gives
   // them (dsh.setScripts), each {key, id, name, content, owner, buttonList}:
   // each in a hidden frame of its own, as a module, with this page's helpers

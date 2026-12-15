@@ -39,13 +39,21 @@ final companionAlwaysOnOwnerProvider = Provider<CompanionAlwaysOnOwner>((ref) {
   });
   ref.listen(petOverlayProvider, (previous, value) {
     // A paused Android window remains attached when the screen is off or locked.
-    if (ref.read(operatingSystemProvider) == 'android' && value.interactive == false) {
-      owner._hush();
-    } else if (previous?.showing == true && !value.showing && !owner._onPhone) {
+    if (ref.read(operatingSystemProvider) == 'android') {
+      owner.screen.setInteractive(value.interactive);
+      if (value.interactive == false) {
+        owner._hush();
+        return;
+      }
+    }
+    if (previous?.showing == true && !value.showing && !owner._onPhone) {
       // Her phone work hides her floating self; what she says meanwhile goes on.
       owner._hush();
     }
   });
+  if (ref.read(operatingSystemProvider) == 'android') {
+    owner.screen.setInteractive(ref.read(petOverlayProvider).interactive);
+  }
   ref.listen(companionNameProvider, (_, value) => owner._rename(value));
   ref.onDispose(owner.close);
   scheduleMicrotask(() {
@@ -276,11 +284,11 @@ class CompanionAlwaysOnOwner {
       actions: moves.actionLabels,
     );
     final activity = agent.sessionActivity;
-    final visible = parsed == null ? raw.trim() : activity ??
-        (parsed.words.isEmpty && !agent.replyRunning && _sentText != null
+    final words = parsed?.words ?? companionWithoutMarks(raw, streaming: agent.replyRunning);
+    final visible = parsed == null ? words : activity ??
+        (words.isEmpty && !agent.replyRunning && _sentText != null
             ? agent.error == null ? appL10n.stateAlertPublicDone : appL10n.stateAlertPublicFailed
-            : parsed.words);
-    final words = parsed?.words;
+            : words);
     final steps = agent.phoneSteps;
     _watchPhoneStops(_onPhone);
     if (reply == null || visible.isEmpty) return;
@@ -302,7 +310,7 @@ class CompanionAlwaysOnOwner {
     if (steps > 0) {
       // On the phone: her latest line in the bubble, and heard as she goes.
       final read = _phoneLines.read(
-        words ?? companionWithoutMarks(visible, streaming: agent.replyRunning),
+        words,
         steps: steps,
         running: agent.replyRunning,
         endsHardLine: hardLine,
@@ -314,7 +322,7 @@ class CompanionAlwaysOnOwner {
     }
     final speak = steps == 0 &&
         voiced &&
-        (parsed?.words ?? raw.trim()).isNotEmpty &&
+        words.isNotEmpty &&
         !agent.replyRunning &&
         _fromFloat &&
         resident.ownsCurrentRun &&

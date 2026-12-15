@@ -232,7 +232,10 @@ class _CompanionFullSession {
 
   void _rememberScreenReceipts(Iterable<SessionLogEvent> events) {
     for (final event in events.whereType<AssistantMessageEvent>()) {
-      if (event.message.id.startsWith('screen:')) _screenReceipts.add(event.message.id);
+      final message = event.message;
+      if (!message.id.startsWith('screen:')) continue;
+      if (message.parts case [TextPart(:final text)] when companionScreenLineWords(text).isEmpty) continue;
+      _screenReceipts.add(message.id);
     }
   }
 
@@ -350,7 +353,7 @@ class _CompanionFullSession {
         }
         run.unpresentedReplies[source] = (start: 0, end: text.length);
         if (visit.active && identical(visit.run, run)) visit.changed();
-      }, journalReply: confirmed ? () => run.memory.store.deferConfirmedHostReply(
+      }, journalReply: confirmed ? (_) => run.memory.store.deferConfirmedHostReply(
           source: run.source, requestId: req, controlRevision: revision, text: text, saidAt: saidAt,
         ) : null);
       replyQueued = true;

@@ -6,6 +6,7 @@
 // or drop one and leave it in the index, and this fails.
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/account_state.dart';
 import 'package:dsh_app/state/balance_state.dart';
@@ -88,6 +89,7 @@ const _sections = {
   'wallpaper',
   'permission-current',
   'permission-default',
+  'slim-mode',
   'ui-mode',
   'quick-panel',
   'table-tint',
@@ -256,7 +258,7 @@ void main() {
       SettingsPageId.pets,
       () => _app(tester, const PetSettingsPage(), _running()),
       // Once 「App 外显示」 is on.
-      absent: {'pet-display-when', 'pet-overlay-shows', 'pet-overlay-framing'},
+      absent: {'pet-display-when', 'pet-overlay-fade', 'pet-overlay-shows', 'pet-overlay-framing'},
     );
   });
 
@@ -283,7 +285,25 @@ void main() {
   });
 
   testWidgets('本机引擎', (tester) async {
-    await _check(tester, SettingsPageId.engine, () => _app(tester, const EngineScreen(), _running()));
+    final androidRunning = RuntimeStatus(
+      phase: runningStatus.phase,
+      abi: runningStatus.abi,
+      bundledVersion: runningStatus.bundledVersion,
+      installedVersion: runningStatus.installedVersion,
+      dshVersion: runningStatus.dshVersion,
+      nodeVersion: runningStatus.nodeVersion,
+      baseUrl: runningStatus.baseUrl,
+      token: runningStatus.token,
+      safShareAvailable: true,
+    );
+    await _check(
+      tester,
+      SettingsPageId.engine,
+      () => _app(tester, const EngineScreen(), [
+        localRuntimeProvider.overrideWith(() => FakeRuntime(LocalRuntimeState(loaded: true, status: androidRunning))),
+        settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
+      ]),
+    );
   });
 
   testWidgets('手机操控', (tester) async {

@@ -35,6 +35,16 @@ bool _sameScreenReplyContext(MemoryRow user, MemoryRow screen) {
 }
 
 extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
+  /// Read-only timestamps (`created_at_ms`) of sent/active organize claims newer than [sinceMs],
+  /// so cooldown unlock tracking matches [nextAgentMaintenance] even across app restarts.
+  List<int> activeOrganizeClaimCreatedAtMs(int sinceMs) => [
+    for (final row in _db.select(
+      "SELECT created_at_ms FROM memory_agent_maintenance_claims WHERE kind='organize' AND state!='not_sent' AND created_at_ms>?",
+      [sinceMs],
+    ))
+      if (row['created_at_ms'] case final int ts) ts,
+  ];
+
   bool _screenSourcesShareHost(MemoryRow screen, Iterable<String> ids) {
     final id = screen['id'] as String;
     final hosts = _db.select('''
@@ -743,7 +753,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     int? observedSentAtMs,
     bool notSent = false,
   }) {
-    _withScreenUsageJournal(create: true, (journal) {
+    _writeScreenReceipt((journal) {
       final table = notSent ? 'maintenance_unsent_receipts' : 'maintenance_receipts';
       journal.execute('''CREATE TABLE IF NOT EXISTS $table (
         archive_id TEXT NOT NULL, turn_id TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -754,7 +764,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         ...receipt,
         _screenUsageChecksum([...receipt, if (notSent) false]),
       ]);
-    });
+    }, retryAfterIsolation: true);
   }
 
   void _retryMaintenanceUsage() {
